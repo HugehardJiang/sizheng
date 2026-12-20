@@ -137,9 +137,19 @@ func TestMySQLAndRedisFullStackIntegration(t *testing.T) {
 		t.Fatalf("sync delta on MySQL failed %d: %s", dRec.Code, dRec.Body.String())
 	}
 
-	// Post comment on answered question (verifies HasAnswered via Zstd snapshot on MySQL!)
+	// First comment without pledge must be rejected with 403 pledge_required (verifies MySQL user_community_meta!)
+	cRejectReq := httptest.NewRequest(http.MethodPost, "/api/v1/questions/xigai:q-mysql-1/comments",
+		bytes.NewBufferString(`{"courseId":"xigai","tag":"mnemonic","content":"MySQL未签公约拦截测试"}`))
+	cRejectReq.AddCookie(sessCookie)
+	cRejectRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(cRejectRec, cRejectReq)
+	if cRejectRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 pledge_required on MySQL, got %d: %s", cRejectRec.Code, cRejectRec.Body.String())
+	}
+
+	// Post comment on answered question with pledgeAccepted=true (verifies HasAnswered + AcceptPledge on MySQL!)
 	cReq := httptest.NewRequest(http.MethodPost, "/api/v1/questions/xigai:q-mysql-1/comments",
-		bytes.NewBufferString(`{"courseId":"xigai","tag":"mnemonic","content":"MySQL与Redis全链路集成测试口诀"}`))
+		bytes.NewBufferString(`{"courseId":"xigai","tag":"mnemonic","content":"MySQL与Redis全链路集成测试口诀","pledgeAccepted":true}`))
 	cReq.AddCookie(sessCookie)
 	cRec := httptest.NewRecorder()
 	nodeA.Handler.ServeHTTP(cRec, cReq)
