@@ -106,6 +106,14 @@ func TestFullServerAndLiveCLIOperations(t *testing.T) {
 	}
 	_ = admResp2.Body.Close()
 
+	// Seed DEKs explicitly so the test does not depend on gitignored local data/built/vault_deks.json.
+	if err := app.Vault.UpsertKey(ctx, "mayuan", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 64)), "h1"); err != nil {
+		t.Fatalf("seed mayuan DEK: %v", err)
+	}
+	if err := app.Vault.UpsertKey(ctx, "xigai", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, 64)), "h2"); err != nil {
+		t.Fatalf("seed xigai DEK: %v", err)
+	}
+
 	// Live CLI `vault add` + HTTP `/api/v1/vault/unlock`
 	if err := Run([]string{"vault", "add", "LIVE2026", "--scope", "all", "--label", "test", "--db", dbPath, "--admin-sock", sockPath}); err != nil {
 		t.Fatalf("cli vault add failed: %v", err)
@@ -120,8 +128,8 @@ func TestFullServerAndLiveCLIOperations(t *testing.T) {
 	}
 	_ = json.NewDecoder(unlockResp.Body).Decode(&unlockBody)
 	_ = unlockResp.Body.Close()
-	if !unlockBody.OK {
-		t.Fatalf("expected ok=true on vault unlock")
+	if !unlockBody.OK || len(unlockBody.RawKeys) < 2 {
+		t.Fatalf("expected ok=true and >=2 rawKeys on vault unlock, got %+v", unlockBody)
 	}
 
 	// Live CLI `backup` via VACUUM INTO while server is running
