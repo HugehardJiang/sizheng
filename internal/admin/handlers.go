@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"sizheng/internal/auth"
 	"sizheng/internal/cache"
@@ -27,6 +29,30 @@ type Handler struct {
 	community *community.Service
 	errata    *errata.Service
 	vault     *vault.Service
+
+	version   string
+	startedAt time.Time
+
+	statsMu      sync.Mutex
+	statsCache   *DashboardStatsDTO
+	statsCacheAt time.Time
+}
+
+// SetMeta records runtime version and server start time for /api/v1/admin/stats.
+func (h *Handler) SetMeta(version string, startedAt time.Time) {
+	h.version = version
+	h.startedAt = startedAt
+}
+
+func writeStatsError(w http.ResponseWriter) {
+	httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "统计数据计算失败")
+}
+
+func writeStatsOK(w http.ResponseWriter, stats *DashboardStatsDTO) {
+	httpx.WriteOK(w, map[string]any{
+		"ok":    true,
+		"stats": stats,
+	})
 }
 
 // SetCache attaches an optional distributed Cache for multi-node settings invalidation broadcasts.
@@ -50,6 +76,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	wrap := func(fn http.HandlerFunc) http.Handler {
 		return h.auth.RequireAdmin(fn)
 	}
+
+	// Operations analytics dashboard
+	mux.Handle("GET /api/v1/admin/stats", wrap(h.handleStats))
 
 	// Comment moderation
 	mux.Handle("GET /api/v1/admin/comments", wrap(h.handleListComments))

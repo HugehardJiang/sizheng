@@ -1,7 +1,7 @@
 package store
 
 // SchemaVersion is the latest database schema migration version.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 type migration struct {
 	version int
@@ -227,6 +227,48 @@ CREATE TABLE IF NOT EXISTS user_course_snapshots (
 	PRIMARY KEY (user_id, course_id)
 );
 CREATE INDEX IF NOT EXISTS idx_ucs_user_seq ON user_course_snapshots(user_id, sync_seq);
+`,
+	},
+	{
+		version: 3,
+		name:    "community_governance_and_errata_votes",
+		sql: `
+CREATE TABLE IF NOT EXISTS user_community_meta (
+	user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+	pledge_accepted_at_ms INTEGER NOT NULL DEFAULT 0,
+	abuse_strikes INTEGER NOT NULL DEFAULT 0,
+	cooldown_until_ms INTEGER NOT NULL DEFAULT 0,
+	vote_history TEXT NOT NULL DEFAULT '',
+	updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS comment_reports (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	comment_id INTEGER NOT NULL REFERENCES question_comments(id) ON DELETE CASCADE,
+	reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	reporter_ip_prefix TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL CHECK(reason IN ('spam_ad', 'abuse_flame', 'political_risk', 'off_topic', 'misleading')),
+	detail TEXT NOT NULL DEFAULT '',
+	weight REAL NOT NULL DEFAULT 1.0,
+	status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'dismissed', 'actioned')),
+	created_at_ms INTEGER NOT NULL,
+	UNIQUE(comment_id, reporter_id)
+);
+CREATE INDEX IF NOT EXISTS idx_comment_reports_comment_status ON comment_reports(comment_id, status);
+CREATE INDEX IF NOT EXISTS idx_comment_reports_reporter ON comment_reports(reporter_id, created_at_ms DESC);
+
+CREATE TABLE IF NOT EXISTS errata_report_votes (
+	report_id INTEGER NOT NULL REFERENCES question_reports(id) ON DELETE CASCADE,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	ip_prefix TEXT NOT NULL DEFAULT '',
+	vote TEXT NOT NULL CHECK(vote IN ('agree', 'disagree')),
+	weight REAL NOT NULL DEFAULT 1.0,
+	created_at_ms INTEGER NOT NULL,
+	updated_at_ms INTEGER NOT NULL,
+	PRIMARY KEY (report_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_errata_votes_user ON errata_report_votes(user_id, updated_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_errata_votes_report_vote ON errata_report_votes(report_id, vote);
 `,
 	},
 }

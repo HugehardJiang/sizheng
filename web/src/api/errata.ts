@@ -3,6 +3,9 @@ import type {
   CoursePatchesResponse,
   ErrataCategory,
   ErrataReportDTO,
+  ErrataVoteChoice,
+  QuestionErrataResponse,
+  VoteErrataResponse,
 } from './types';
 
 export interface SubmitErrataRequest {
@@ -47,4 +50,27 @@ export function fetchCoursePatches(
     etag,
     signal,
   );
+}
+
+export function fetchQuestionErrata(
+  questionId: string,
+  signal?: AbortSignal,
+): Promise<QuestionErrataResponse> {
+  return apiFetch<QuestionErrataResponse>(
+    `/api/v1/questions/${encodeURIComponent(questionId)}/errata`,
+    {
+      method: 'GET',
+      signal,
+    },
+  );
+}
+
+export function voteErrataReport(
+  reportId: number,
+  vote: ErrataVoteChoice,
+): Promise<VoteErrataResponse> {
+  return apiFetch<VoteErrataResponse>(`/api/v1/errata/reports/${reportId}/vote`, {
+    method: 'POST',
+    body: { vote },
+  });
 }

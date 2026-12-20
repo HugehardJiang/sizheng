@@ -45,10 +45,24 @@ const STATUS_BADGE: Record<
   deleted: { label: '已删除', variant: 'subtle' },
 };
 
-export const AdminCommentsTab: React.FC = () => {
-  const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>(
-    'pending',
-  );
+const REPORT_REASON_LABELS: Record<string, string> = {
+  spam_ad: '广告灌水',
+  abuse_flame: '辱骂引战',
+  political_risk: '涉政风险',
+  off_topic: '答非所问',
+  misleading: '误导他人',
+};
+
+export interface AdminCommentsTabProps {
+  initialStatusFilter?: 'pending' | 'reported' | 'approved' | 'rejected' | 'all';
+}
+
+export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
+  initialStatusFilter = 'pending',
+}) => {
+  const [statusFilter, setStatusFilter] = useState<
+    'pending' | 'reported' | 'approved' | 'rejected' | 'all'
+  >(initialStatusFilter);
   const [courseFilter, setCourseFilter] = useState('');
   const [searchText, setSearchText] = useState('');
   const [queryText, setQueryText] = useState('');
@@ -128,7 +142,7 @@ export const AdminCommentsTab: React.FC = () => {
     try {
       await moderateAdminComment(id, action);
       setComments((prev) => {
-        if (statusFilter === 'pending') {
+        if (statusFilter === 'pending' || statusFilter === 'reported') {
           return prev.filter((c) => c.id !== id);
         }
         return prev.map((c) =>
@@ -145,7 +159,7 @@ export const AdminCommentsTab: React.FC = () => {
             : c,
         );
       });
-      if (statusFilter === 'pending') {
+      if (statusFilter === 'pending' || statusFilter === 'reported') {
         setTotal((t) => Math.max(0, t - 1));
       }
     } catch (err) {
@@ -198,6 +212,7 @@ export const AdminCommentsTab: React.FC = () => {
             {(
               [
                 { id: 'pending', label: '待审核' },
+                { id: 'reported', label: '被举报' },
                 { id: 'approved', label: '已通过' },
                 { id: 'rejected', label: '已拒绝' },
                 { id: 'all', label: '全部' },
@@ -347,6 +362,14 @@ export const AdminCommentsTab: React.FC = () => {
                     <Badge variant={st.variant} size="sm">
                       {st.label}
                     </Badge>
+                    {(c.reportCount ?? 0) > 0 && (
+                      <Badge variant="danger" size="sm">
+                        被举报 {c.reportCount} 次
+                        {c.topReportReason
+                          ? ` · ${REPORT_REASON_LABELS[c.topReportReason] ?? c.topReportReason}`
+                          : ''}
+                      </Badge>
+                    )}
                   </div>
                   <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-700 dark:text-zinc-300">
                     {c.content}
@@ -354,7 +377,7 @@ export const AdminCommentsTab: React.FC = () => {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {c.status !== 'approved' && (
+                  {(c.status !== 'approved' || (c.reportCount ?? 0) > 0) && (
                     <Button
                       variant="outline"
                       size="xs"
@@ -363,7 +386,7 @@ export const AdminCommentsTab: React.FC = () => {
                       className="gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/30 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
                     >
                       <Check aria-hidden="true" className="size-3.5" />
-                      <span>通过</span>
+                      <span>{(c.reportCount ?? 0) > 0 ? '忽略举报' : '通过'}</span>
                     </Button>
                   )}
                   {c.status !== 'rejected' && (

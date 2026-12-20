@@ -296,6 +296,7 @@ export function emptyPatchesPayload(courseId: CourseId): CoursePatchesPayload {
     version: 0,
     patches: {},
     disputed: {},
+    openCounts: {},
   };
 }
 
@@ -332,12 +333,22 @@ function normalizePatchesResponse(courseId: CourseId, raw: unknown): CoursePatch
     }
   }
 
+  const openCounts: Record<string, number> = {};
+  if (obj.openCounts && typeof obj.openCounts === 'object' && !Array.isArray(obj.openCounts)) {
+    for (const [qid, val] of Object.entries(obj.openCounts as Record<string, unknown>)) {
+      if (typeof val === 'number' && val > 0) {
+        openCounts[qid] = val;
+      }
+    }
+  }
+
   return {
     courseId,
     version: typeof obj.version === 'number' ? obj.version : 0,
     generatedAt: typeof obj.generatedAt === 'number' ? obj.generatedAt : undefined,
     patches,
     disputed,
+    openCounts,
   };
 }
 

@@ -1,6 +1,14 @@
-import { CheckCircle2, Flag, Loader2 } from 'lucide-react';
-import React, { useState } from 'react';
-import { ApiError, type ErrataCategory, submitErrataReport } from '../../api';
+import { CheckCircle2, Flag, Loader2, ThumbsDown, ThumbsUp } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ApiError,
+  type ErrataCategory,
+  type ErrataReportDTO,
+  type ErrataVoteChoice,
+  fetchQuestionErrata,
+  submitErrataReport,
+  voteErrataReport,
+} from '../../api';
 import { Badge, Button, Dialog, InlineAlert } from '../../components/bui';
 import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
@@ -228,6 +236,57 @@ export const ErrataReportDialog: React.FC<ErrataReportDialogProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [existing, setExisting] = useState<ErrataReportDTO[]>([]);
+  const [voteBusyId, setVoteBusyId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    fetchQuestionErrata(question.id, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setExisting((res.reports ?? []).filter((r) => r.status === 'open'));
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setExisting([]);
+      });
+    return () => controller.abort();
+  }, [open, question.id]);
+
+  const handleExistingVote = async (rep: ErrataReportDTO, choice: 'agree' | 'disagree') => {
+    if (!authenticated) {
+      onRequireAuth?.();
+      return;
+    }
+    if (rep.isMine) {
+      setError('不能对自己的纠错反馈表态');
+      return;
+    }
+    const nextVote: ErrataVoteChoice = rep.myVote === choice ? 'none' : choice;
+    setVoteBusyId(rep.id);
+    setError(null);
+    try {
+      const res = await voteErrataReport(rep.id, nextVote);
+      setExisting((prev) =>
+        prev.map((r) =>
+          r.id === rep.id
+            ? {
+                ...r,
+                myVote: res.vote === 'none' ? '' : res.vote,
+                agreeCount: res.agreeCount,
+                disagreeCount: res.disagreeCount,
+                weightedScore: res.weightedScore,
+              }
+            : r,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '表态失败，请稍后重试');
+    } finally {
+      setVoteBusyId(null);
+    }
+  };
 
   const handleClose = () => {
     setError(null);
@@ -330,6 +389,59 @@ export const ErrataReportDialog: React.FC<ErrataReportDialogProps> = ({
             {question.stem}
           </p>
         </div>
+
+        {open && existing.length > 0 && !submitted && (
+          <div className="space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3 text-xs dark:border-amber-500/25 dark:bg-amber-950/20">
+            <div className="font-medium text-amber-900 dark:text-amber-200">
+              已有同学提交过报错？如果问题相同，直接点「赞成」即可加速修正，无需重复提交
+            </div>
+            <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
+              {existing.map((rep) => (
+                <div
+                  key={rep.id}
+                  className="rounded-lg border border-zinc-200/80 bg-white px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-950"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="line-clamp-2 flex-1 text-zinc-700 dark:text-zinc-300">
+                      {rep.suggestedAnswer ? `[建议 ${rep.suggestedAnswer}] ` : ''}
+                      {rep.detail}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={voteBusyId === rep.id || rep.isMine}
+                        onClick={() => void handleExistingVote(rep, 'agree')}
+                        className={cn(
+                          'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums disabled:opacity-50',
+                          rep.myVote === 'agree'
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300',
+                        )}
+                      >
+                        <ThumbsUp aria-hidden="true" className="size-3" />
+                        <span>{rep.agreeCount ?? 0}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={voteBusyId === rep.id || rep.isMine}
+                        onClick={() => void handleExistingVote(rep, 'disagree')}
+                        className={cn(
+                          'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums disabled:opacity-50',
+                          rep.myVote === 'disagree'
+                            ? 'border-rose-600 bg-rose-600 text-white'
+                            : 'border-zinc-200 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300',
+                        )}
+                      >
+                        <ThumbsDown aria-hidden="true" className="size-3" />
+                        <span>{rep.disagreeCount ?? 0}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {open && (
           <ErrataReportFormBody

@@ -411,6 +411,7 @@ func (a *AppServer) buildRuntime(ctx context.Context, opts runtimeBuildOpts) (*S
 
 	commSvc := community.NewService(st, community.NewDefaultFilter())
 	commSvc.SetCache(distCache)
+	commSvc.SetIPExtractor(a.ipEx)
 	commSvc.SetAnswerChecker(syncHandler.Delta)
 
 	errataSvc, err := errata.NewService(ctx, st, a.initialCourses)
@@ -423,9 +424,13 @@ func (a *AppServer) buildRuntime(ctx context.Context, opts runtimeBuildOpts) (*S
 		return nil, fmt.Errorf("init errata: %w", err)
 	}
 	errataSvc.SetCache(distCache)
+	errataSvc.SetIPExtractor(a.ipEx)
+	errataSvc.SetAnswerChecker(syncHandler.Delta)
+	errataSvc.SetFilter(community.NewDefaultFilter())
 
 	adminHandler := admin.NewHandler(st, authSvc, commSvc, errataSvc, vaultSvc)
 	adminHandler.SetCache(distCache)
+	adminHandler.SetMeta(Version, a.startedAt)
 
 	apiMux := http.NewServeMux()
 	authSvc.RegisterRoutes(apiMux)

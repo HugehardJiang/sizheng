@@ -157,6 +157,12 @@ export interface VaultEntitlementsResponse {
 
 export type CommentTag = 'mnemonic' | 'distinction' | 'source' | 'trap';
 export type CommentStatus = 'approved' | 'pending' | 'rejected' | 'deleted';
+export type CommentReportReason =
+  | 'spam_ad'
+  | 'abuse_flame'
+  | 'political_risk'
+  | 'off_topic'
+  | 'misleading';
 
 export interface CommentDTO {
   id: number;
@@ -172,6 +178,10 @@ export interface CommentDTO {
   status: CommentStatus;
   likeCount: number;
   likedByMe: boolean;
+  reportedByMe?: boolean;
+  reportCount?: number;
+  topReportReason?: CommentReportReason;
+  reportReasons?: CommentReportReason[];
   isMine: boolean;
   createdAt: number;
 }
@@ -186,6 +196,7 @@ export interface QuestionCommentsResponse {
   ok: true;
   questionId: string;
   total: number;
+  pledgeAccepted?: boolean;
   comments: CommentDTO[];
 }
 
@@ -194,6 +205,19 @@ export interface CreateCommentRequest {
   parentId?: number | null;
   tag: CommentTag;
   content: string;
+  pledgeAccepted?: boolean;
+}
+
+export interface CommunityPledgeResponse {
+  ok: true;
+  accepted: boolean;
+  acceptedAt: number;
+}
+
+export interface ReportCommentResponse {
+  ok: true;
+  autoHidden: boolean;
+  reportCount: number;
 }
 
 export interface CreateCommentResponse {
@@ -220,6 +244,7 @@ export type ErrataCategory =
   | 'wrong_section';
 
 export type ErrataStatus = 'open' | 'resolved_patched' | 'rejected' | 'duplicate';
+export type ErrataVoteChoice = 'agree' | 'disagree' | 'none';
 
 export interface ErrataReportDTO {
   id: number;
@@ -233,8 +258,29 @@ export interface ErrataReportDTO {
   detail: string;
   status: ErrataStatus;
   adminReply?: string;
+  agreeCount?: number;
+  disagreeCount?: number;
+  weightedScore?: number;
+  myVote?: 'agree' | 'disagree' | '';
+  isMine?: boolean;
   createdAt: number;
   resolvedAt?: number | null;
+}
+
+export interface QuestionErrataResponse {
+  ok: true;
+  questionId: string;
+  hasActivePatch: boolean;
+  reports: ErrataReportDTO[];
+}
+
+export interface VoteErrataResponse {
+  ok: true;
+  reportId: number;
+  vote: ErrataVoteChoice;
+  agreeCount: number;
+  disagreeCount: number;
+  weightedScore: number;
 }
 
 export interface QuestionPatchOption {
@@ -271,6 +317,7 @@ export interface CoursePatchesResponse {
   generatedAt: number;
   patches: Record<string, CoursePatchEntry>;
   disputed: Record<string, DisputedQuestionEntry>;
+  openCounts?: Record<string, number>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -292,6 +339,7 @@ export interface AdminReportGroupDTO {
   questionId: string;
   openCount: number;
   totalCount: number;
+  netWeightedScore?: number;
   latestAt: number;
   consensusAnswer?: string;
   reports: ErrataReportDTO[];
@@ -384,4 +432,79 @@ export interface AdminUsersResponse {
   ok: true;
   total?: number;
   users: AdminUserDTO[];
+}
+
+export interface AdminCourseStatDTO {
+  courseId: string;
+  syncedUsers: number;
+  cloudQuestionRecords: number;
+  mockExams: number;
+  telemetryAnswers: number;
+  approvedComments: number;
+  openErrata: number;
+  activePatches: number;
+  vaultUnlocks: number;
+}
+
+export interface AdminDailyTrendPoint {
+  date: string;
+  newUsers: number;
+  activeSyncUsers: number;
+  mockExams: number;
+  comments: number;
+}
+
+export interface AdminDashboardStatsDTO {
+  generatedAt: number;
+  runtime: {
+    version: string;
+    dbEngine: string;
+    cacheMode: string;
+    uptimeSec: number;
+  };
+  users: {
+    total: number;
+    new24h: number;
+    new7d: number;
+    banned: number;
+    pledged: number;
+  };
+  activity: {
+    dau: number;
+    wau: number;
+    mau: number;
+    activeSessions: number;
+    stickinessPct: number;
+  };
+  study: {
+    syncSnapshots: number;
+    cloudQuestionRecords: number;
+    mockExams: number;
+    customNotes: number;
+    telemetryAnswers: number;
+    telemetryQuestions: number;
+  };
+  vault: {
+    totalUnlocks: number;
+    activePasscodes: number;
+    totalRedemptions: number;
+  };
+  governance: {
+    commentsApproved: number;
+    commentsPending: number;
+    commentsRejected: number;
+    openCommentReports: number;
+    errataOpen: number;
+    errataPatched: number;
+    errataVotesTotal: number;
+    usersWithStrikes: number;
+    telemetryRejected: number;
+  };
+  courses: AdminCourseStatDTO[];
+  dailyTrend: AdminDailyTrendPoint[];
+}
+
+export interface AdminStatsResponse {
+  ok: true;
+  stats: AdminDashboardStatsDTO;
 }

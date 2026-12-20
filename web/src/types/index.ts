@@ -183,6 +183,7 @@ export interface CoursePatchesPayload {
   generatedAt?: number;
   patches: Record<string, QuestionPatchEntry>;
   disputed: Record<string, DisputedQuestionInfo>;
+  openCounts?: Record<string, number>;
 }
 
 export type AnswerSource =

@@ -3,9 +3,11 @@ import {
   ChevronDown,
   ChevronUp,
   CornerDownRight,
+  Flag,
   Loader2,
   MessageSquare,
   Send,
+  ShieldCheck,
   ThumbsUp,
   Trash2,
   X,
@@ -14,11 +16,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ApiError,
   type CommentDTO,
+  type CommentReportReason,
   type CommentTag,
   deleteQuestionComment,
   fetchQuestionComments,
   moderateAdminComment,
   postQuestionComment,
+  reportQuestionComment,
   toggleCommentLike,
 } from '../../api';
 import { Badge, Button, InlineAlert } from '../../components/bui';
@@ -49,6 +53,14 @@ const TAG_LABELS: Record<string, string> = {
   source: '教材出处',
   trap: '避坑提醒',
 };
+
+const REPORT_REASONS: ReadonlyArray<{ id: CommentReportReason; label: string }> = [
+  { id: 'spam_ad', label: '广告引流 / 灌水' },
+  { id: 'abuse_flame', label: '人身攻击 / 引战' },
+  { id: 'political_risk', label: '涉政或违规风险' },
+  { id: 'off_topic', label: '答非所问 / 无意义' },
+  { id: 'misleading', label: '明显误导他人' },
+];
 
 const MAX_COMMENT_LENGTH = 400;
 
@@ -86,6 +98,16 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  // First-time commenter community pledge state
+  const [pledgeAccepted, setPledgeAccepted] = useState<boolean>(isAdmin);
+  const [pledgeChecked, setPledgeChecked] = useState<boolean>(false);
+
+  // Inline comment report state
+  const [reportingId, setReportingId] = useState<number | null>(null);
+  const [reportReason, setReportReason] = useState<CommentReportReason>('spam_ad');
+  const [reportDetail, setReportDetail] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+
   const fetchKey = `${questionId}:${sort}`;
   const isLoading = expanded && loadedKey !== fetchKey && !error;
 
@@ -103,6 +125,9 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
         if (controller.signal.aborted) return;
         setComments(res.comments ?? []);
         setTotal(res.total ?? (res.comments?.length ?? 0));
+        if (typeof res.pledgeAccepted === 'boolean') {
+          setPledgeAccepted(res.pledgeAccepted);
+        }
         setLoadedKey(fetchKey);
         setError(null);
       })
@@ -139,6 +164,11 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
       onRequireAuth?.();
       return;
     }
+    const needsPledge = !isAdmin && !pledgeAccepted;
+    if (needsPledge && !pledgeChecked) {
+      setError('首次发表评论前，请先勾选并承诺共同维护良好讨论环境');
+      return;
+    }
     const trimmed = content.trim();
     if (!trimmed) return;
     if (trimmed.length > MAX_COMMENT_LENGTH) {
@@ -162,7 +192,11 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
         parentId,
         tag: selectedTag,
         content: finalContent.slice(0, MAX_COMMENT_LENGTH),
+        pledgeAccepted: needsPledge ? pledgeChecked : undefined,
       });
+      if (needsPledge && pledgeChecked) {
+        setPledgeAccepted(true);
+      }
       setComments((prev) => [res.comment, ...prev]);
       setTotal((prev) => (prev !== null ? prev + 1 : initialCount + 1));
       if (!res.shadowPending) {
@@ -174,9 +208,47 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
         setSubmitNotice('评论已提交，当前处于待审核状态（仅自己可见），通过后将对全部同学展示。');
       }
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'pledge_required') {
+        setPledgeAccepted(false);
+      }
       setError(err instanceof ApiError ? err.message : '发表失败，请稍后重试');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSubmitReport = async (comment: CommentDTO) => {
+    if (!authenticated) {
+      onRequireAuth?.();
+      return;
+    }
+    setReportSubmitting(true);
+    setError(null);
+    setSubmitNotice(null);
+    try {
+      const res = await reportQuestionComment(comment.id, {
+        reason: reportReason,
+        detail: reportDetail.trim() || undefined,
+      });
+      setReportingId(null);
+      setReportDetail('');
+      if (res.autoHidden && !isAdmin) {
+        setComments((prev) => prev.filter((c) => c.id !== comment.id));
+        setTotal((prev) => Math.max(0, (prev ?? initialCount) - 1));
+        if (comment.status === 'approved') {
+          onCountChange?.(questionId, -1);
+        }
+        setSubmitNotice('已收到举报。该评论因多位同学反馈已先行隐藏，等待管理员核实。');
+      } else {
+        setComments((prev) =>
+          prev.map((c) => (c.id === comment.id ? { ...c, reportedByMe: true } : c)),
+        );
+        setSubmitNotice('举报已提交，感谢共同维护清爽的备考讨论环境。');
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '举报提交失败，请稍后重试');
+    } finally {
+      setReportSubmitting(false);
     }
   };
 
@@ -326,6 +398,29 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
           </div>
 
           <div className="flex items-center gap-1">
+            {!c.isMine && c.status === 'approved' && (
+              <button
+                type="button"
+                disabled={Boolean(c.reportedByMe)}
+                onClick={() => {
+                  if (!authenticated) {
+                    onRequireAuth?.();
+                    return;
+                  }
+                  setReportReason('spam_ad');
+                  setReportDetail('');
+                  setReportingId((cur) => (cur === c.id ? null : c.id));
+                }}
+                className={cn(
+                  'inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-amber-50 hover:text-amber-700 disabled:cursor-default disabled:opacity-60 dark:text-zinc-500 dark:hover:bg-amber-950/30 dark:hover:text-amber-300',
+                  FOCUS_RING,
+                )}
+              >
+                <Flag aria-hidden="true" className="size-3" />
+                <span>{c.reportedByMe ? '已举报' : '举报'}</span>
+              </button>
+            )}
+
             {isAdmin && c.status === 'pending' && (
               <button
                 type="button"
@@ -357,6 +452,62 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
             )}
           </div>
         </div>
+
+        {reportingId === c.id && (
+          <div className="mt-2.5 space-y-2 rounded-lg border border-amber-200/80 bg-amber-50/50 p-2.5 dark:border-amber-500/25 dark:bg-amber-950/20">
+            <div className="flex items-center justify-between text-[11px] font-medium text-amber-900 dark:text-amber-200">
+              <span>选择举报原因（防滥用算法会综合核验）</span>
+              <button
+                type="button"
+                aria-label="取消举报"
+                onClick={() => setReportingId(null)}
+                className="cursor-pointer text-amber-700/70 hover:text-amber-900 dark:text-amber-300/70 dark:hover:text-amber-200"
+              >
+                <X aria-hidden="true" className="size-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {REPORT_REASONS.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setReportReason(r.id)}
+                  className={cn(
+                    'cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                    reportReason === r.id
+                      ? 'border-amber-700 bg-amber-700 text-white dark:border-amber-400 dark:bg-amber-400 dark:text-zinc-950'
+                      : 'border-amber-200 bg-white text-zinc-700 hover:border-amber-400 dark:border-amber-500/30 dark:bg-zinc-950 dark:text-zinc-300',
+                    FOCUS_RING,
+                  )}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                maxLength={200}
+                value={reportDetail}
+                onChange={(e) => setReportDetail(e.target.value)}
+                placeholder="补充说明（选填，最多 200 字）"
+                className={cn(
+                  'h-7 min-w-[160px] flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] text-zinc-900 placeholder:text-zinc-400 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
+                  FOCUS_RING,
+                )}
+              />
+              <Button
+                size="xs"
+                disabled={reportSubmitting}
+                onClick={() => void handleSubmitReport(c)}
+                className="gap-1"
+              >
+                {reportSubmitting && <Loader2 aria-hidden="true" className="size-3 animate-spin" />}
+                <span>提交举报</span>
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -498,6 +649,32 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
                     FOCUS_RING,
                   )}
                 />
+                {!isAdmin && !pledgeAccepted && (
+                  <div className="rounded-xl border border-amber-200/90 bg-amber-50/70 p-2.5 text-[11px] leading-relaxed text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
+                    <div className="flex items-start gap-2">
+                      <ShieldCheck
+                        aria-hidden="true"
+                        className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                      />
+                      <div className="space-y-1.5">
+                        <p className="font-semibold">首次评论前的小提醒：请一起守护这里</p>
+                        <p className="text-amber-900/90 dark:text-amber-200/90">
+                          这个小站靠大家共同维护才能长久用下去。请只分享记忆口诀、易混辨析、教材页码与避坑经验，不发广告引流、不辱骂引战、不聊涉政敏感内容——别最后搞得大家都没得用。
+                        </p>
+                        <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                          <input
+                            type="checkbox"
+                            checked={pledgeChecked}
+                            onChange={(e) => setPledgeChecked(e.target.checked)}
+                            className="size-3.5 rounded border-amber-400 accent-zinc-900 dark:accent-zinc-100"
+                          />
+                          <span>我承诺共同维护良好讨论环境，文明发言</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-zinc-400 tabular-nums dark:text-zinc-500">
                     {content.length}/{MAX_COMMENT_LENGTH}
@@ -505,7 +682,7 @@ const QuestionCommentsInner: React.FC<QuestionCommentsSectionProps> = ({
                   <Button
                     type="submit"
                     size="xs"
-                    disabled={submitting || !content.trim()}
+                    disabled={submitting || !content.trim() || (!isAdmin && !pledgeAccepted && !pledgeChecked)}
                     className="gap-1.5"
                   >
                     {submitting ? (

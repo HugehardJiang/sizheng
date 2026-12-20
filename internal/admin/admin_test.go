@@ -74,6 +74,14 @@ func TestAdminWorkbenchSecurityAndEndpoints(t *testing.T) {
 		t.Fatalf("expected 403 for student on /admin/vault/keys, got %d", vkStuRec.Code)
 	}
 
+	stuStatsReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/stats", nil)
+	stuStatsReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: stuTok})
+	stuStatsRec := httptest.NewRecorder()
+	mux.ServeHTTP(stuStatsRec, stuStatsReq)
+	if stuStatsRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for student on /admin/stats, got %d", stuStatsRec.Code)
+	}
+
 	// Login as admin -> update settings, create passcode, upsert patch, ban student
 	_, admTok, err := authSvc.Login(ctx, "boss", "AdminPass123", "ua", "127.0.0.1")
 	if err != nil {
@@ -171,5 +179,24 @@ func TestAdminWorkbenchSecurityAndEndpoints(t *testing.T) {
 	}
 	if bytes.Contains(goodImpRec.Body.Bytes(), []byte(myKey)) || bytes.Contains(goodImpRec.Body.Bytes(), []byte(xgKey)) {
 		t.Fatalf("import response leaked raw DEK: %s", goodImpRec.Body.String())
+	}
+
+	// Analytics stats endpoint: admin 200 with KPIs + 14-day trend + courses
+	admStatsReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/stats?refresh=1", nil)
+	admStatsReq.AddCookie(admCookie)
+	admStatsRec := httptest.NewRecorder()
+	mux.ServeHTTP(admStatsRec, admStatsReq)
+	if admStatsRec.Code != http.StatusOK || admStatsRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected 200 no-store on /admin/stats, got code=%d cc=%q body=%s", admStatsRec.Code, admStatsRec.Header().Get("Cache-Control"), admStatsRec.Body.String())
+	}
+	var stResp struct {
+		OK    bool              `json:"ok"`
+		Stats DashboardStatsDTO `json:"stats"`
+	}
+	if err := json.Unmarshal(admStatsRec.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal stats: %v", err)
+	}
+	if !stResp.OK || stResp.Stats.Users.Total != 2 || len(stResp.Stats.DailyTrend) != 14 || len(stResp.Stats.Courses) < 2 {
+		t.Fatalf("unexpected stats payload: %+v", stResp.Stats)
 	}
 }

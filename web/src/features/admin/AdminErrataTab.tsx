@@ -445,6 +445,14 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
                             {group.openCount} 人待核实
                           </Badge>
                         )}
+                        {group.netWeightedScore !== undefined && group.netWeightedScore !== 0 && (
+                          <Badge
+                            variant={group.netWeightedScore > 0 ? 'success' : 'danger'}
+                            size="sm"
+                          >
+                            社区净分 {group.netWeightedScore > 0 ? `+${group.netWeightedScore}` : group.netWeightedScore}
+                          </Badge>
+                        )}
                         {group.consensusAnswer && (
                           <Badge variant="subtle" size="sm">
                             共识建议答案：{group.consensusAnswer}
@@ -494,6 +502,14 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
                                     <Badge variant="warning" size="sm">
                                       建议 {rep.suggestedAnswer}
                                     </Badge>
+                                  )}
+                                  {((rep.agreeCount ?? 0) > 0 || (rep.disagreeCount ?? 0) > 0) && (
+                                    <span className="text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                                      赞成 {rep.agreeCount ?? 0} / 反对 {rep.disagreeCount ?? 0}
+                                      {rep.weightedScore !== undefined
+                                        ? `（净 ${rep.weightedScore > 0 ? `+${rep.weightedScore}` : rep.weightedScore}）`
+                                        : ''}
+                                    </span>
                                   )}
                                 </div>
                                 <Badge

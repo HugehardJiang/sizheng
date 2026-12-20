@@ -1,10 +1,13 @@
 import { apiFetch, apiFetchWithETag, type ETagFetchResult } from './client';
 import type {
   CommentCountsResponse,
+  CommentReportReason,
+  CommunityPledgeResponse,
   CreateCommentRequest,
   CreateCommentResponse,
   OkResponse,
   QuestionCommentsResponse,
+  ReportCommentResponse,
   ToggleLikeResponse,
 } from './types';
 
@@ -58,5 +61,21 @@ export function toggleCommentLike(commentId: number): Promise<ToggleLikeResponse
 export function deleteQuestionComment(commentId: number): Promise<OkResponse> {
   return apiFetch<OkResponse>(`/api/v1/comments/${commentId}`, {
     method: 'DELETE',
+  });
+}
+
+export function acceptCommunityPledge(): Promise<CommunityPledgeResponse> {
+  return apiFetch<CommunityPledgeResponse>('/api/v1/community/pledge', {
+    method: 'POST',
+  });
+}
+
+export function reportQuestionComment(
+  commentId: number,
+  payload: { reason: CommentReportReason; detail?: string },
+): Promise<ReportCommentResponse> {
+  return apiFetch<ReportCommentResponse>(`/api/v1/comments/${commentId}/report`, {
+    method: 'POST',
+    body: payload,
   });
 }

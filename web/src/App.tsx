@@ -70,7 +70,7 @@ import {
   useCloudDeltaSync,
 } from './features/auth';
 import { QuestionCommentsSection, useCommentCounts } from './features/comments';
-import { ErrataReportButton, MyReportsDrawer } from './features/errata';
+import { ErrataReportButton, MyReportsDrawer, QuestionErrataSection } from './features/errata';
 import { useConfigureFocusTools } from './hooks/useFocusTools';
 import { EASE_OUT, prefersReducedMotion } from './lib/motion';
 import type {
@@ -1739,15 +1739,38 @@ function AppShell() {
 
   const renderFeedbackFooter = useCallback(
     (question: Question) => (
-      <QuestionCommentsSection
-        courseId={activeCourse}
-        questionId={question.id}
-        initialCount={commentCounts.counts[question.id]}
-        onCountChange={commentCounts.adjustCount}
-        onRequireAuth={handleRequireAuth}
-      />
+      <div className="space-y-2.5">
+        <QuestionErrataSection
+          courseId={activeCourse}
+          question={question}
+          openCount={currentPatches.openCounts?.[question.id] ?? 0}
+          isDisputed={Boolean(currentPatches.disputed[question.id])}
+          onRequireAuth={handleRequireAuth}
+          onReportSubmitted={() => {
+            notify('纠错反馈已提交，感谢你帮助完善题库！');
+            void fetchCoursePatches(activeCourse, { force: true }).then((fresh) => {
+              setPatchesByCourse((prev) => ({ ...prev, [activeCourse]: fresh }));
+            });
+          }}
+        />
+        <QuestionCommentsSection
+          courseId={activeCourse}
+          questionId={question.id}
+          initialCount={commentCounts.counts[question.id]}
+          onCountChange={commentCounts.adjustCount}
+          onRequireAuth={handleRequireAuth}
+        />
+      </div>
     ),
-    [activeCourse, commentCounts.counts, commentCounts.adjustCount, handleRequireAuth],
+    [
+      activeCourse,
+      currentPatches.openCounts,
+      currentPatches.disputed,
+      commentCounts.counts,
+      commentCounts.adjustCount,
+      handleRequireAuth,
+      notify,
+    ],
   );
 
   const currentSectionNote = mergedNotes[selectedSectionId];

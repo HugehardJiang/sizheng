@@ -120,6 +120,9 @@ func TestOpenPragmasAndMigrations(t *testing.T) {
 		"telemetry_rejection_stats",
 		"app_settings",
 		"user_course_snapshots",
+		"user_community_meta",
+		"comment_reports",
+		"errata_report_votes",
 	}
 	for _, tbl := range expectedTables {
 		var name string

@@ -6,6 +6,7 @@ import type {
   AdminReportsResponse,
   AdminSiteSettingsDTO,
   AdminSiteSettingsResponse,
+  AdminStatsResponse,
   AdminUsersResponse,
   AdminVaultKeysImportResponse,
   AdminVaultKeysResponse,
@@ -23,12 +24,23 @@ import type {
 /* -------------------------------------------------------------------------- */
 
 export interface AdminCommentsQuery {
-  status?: 'pending' | 'approved' | 'rejected' | 'all';
+  status?: 'pending' | 'reported' | 'approved' | 'rejected' | 'all';
   course?: string;
   q?: string;
   limit?: number;
   offset?: number;
   signal?: AbortSignal;
+}
+
+export function fetchAdminStats(
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<AdminStatsResponse> {
+  const qs = refresh ? '?refresh=1' : '';
+  return apiFetch<AdminStatsResponse>(`/api/v1/admin/stats${qs}`, {
+    method: 'GET',
+    signal,
+  });
 }
 
 export function fetchAdminComments(query: AdminCommentsQuery = {}): Promise<AdminCommentsResponse> {

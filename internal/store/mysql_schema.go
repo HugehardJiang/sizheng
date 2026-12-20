@@ -260,4 +260,53 @@ var mysqlMigrations = []mysqlMigration{
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		},
 	},
+	{
+		version: 3,
+		name:    "community_governance_and_errata_votes_mysql",
+		statements: []string{
+			`CREATE TABLE IF NOT EXISTS user_community_meta (
+				user_id BIGINT NOT NULL,
+				pledge_accepted_at_ms BIGINT NOT NULL DEFAULT 0,
+				abuse_strikes INT NOT NULL DEFAULT 0,
+				cooldown_until_ms BIGINT NOT NULL DEFAULT 0,
+				vote_history VARCHAR(64) NOT NULL DEFAULT '',
+				updated_at_ms BIGINT NOT NULL DEFAULT 0,
+				PRIMARY KEY (user_id),
+				CONSTRAINT fk_ucm_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+			`CREATE TABLE IF NOT EXISTS comment_reports (
+				id BIGINT NOT NULL AUTO_INCREMENT,
+				comment_id BIGINT NOT NULL,
+				reporter_id BIGINT NOT NULL,
+				reporter_ip_prefix VARCHAR(64) NOT NULL DEFAULT '',
+				reason VARCHAR(32) NOT NULL,
+				detail VARCHAR(300) NOT NULL DEFAULT '',
+				weight DOUBLE NOT NULL DEFAULT 1.0,
+				status VARCHAR(16) NOT NULL DEFAULT 'open',
+				created_at_ms BIGINT NOT NULL,
+				PRIMARY KEY (id),
+				UNIQUE KEY uk_comment_reports_pair (comment_id, reporter_id),
+				INDEX idx_comment_reports_comment_status (comment_id, status),
+				INDEX idx_comment_reports_reporter (reporter_id, created_at_ms),
+				CONSTRAINT fk_cr_comment FOREIGN KEY (comment_id) REFERENCES question_comments(id) ON DELETE CASCADE,
+				CONSTRAINT fk_cr_reporter FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+			`CREATE TABLE IF NOT EXISTS errata_report_votes (
+				report_id BIGINT NOT NULL,
+				user_id BIGINT NOT NULL,
+				ip_prefix VARCHAR(64) NOT NULL DEFAULT '',
+				vote VARCHAR(16) NOT NULL,
+				weight DOUBLE NOT NULL DEFAULT 1.0,
+				created_at_ms BIGINT NOT NULL,
+				updated_at_ms BIGINT NOT NULL,
+				PRIMARY KEY (report_id, user_id),
+				INDEX idx_errata_votes_user (user_id, updated_at_ms),
+				INDEX idx_errata_votes_report_vote (report_id, vote),
+				CONSTRAINT fk_erv_report FOREIGN KEY (report_id) REFERENCES question_reports(id) ON DELETE CASCADE,
+				CONSTRAINT fk_erv_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		},
+	},
 }

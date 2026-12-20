@@ -120,3 +120,138 @@ func TestAnswerGatingShadowPendingAndModeration(t *testing.T) {
 		t.Fatalf("toggle like failed: liked=%v cnt=%d err=%v", liked, cnt, err)
 	}
 }
+
+func TestPledgeAntiAbuseCommentReportAndWeightedAutoHide(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "comm_v14.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	authSvc := auth.NewService(st, httpx.DefaultIPExtractor())
+	mkUser := func(name string, trust int) *auth.UserDTO {
+		u, err := authSvc.CreateUserCLI(ctx, name, "Password123", name, "", "user")
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		if trust > 0 {
+			_, _ = st.WriteDB.ExecContext(ctx, `UPDATE users SET trust_level = ? WHERE id = ?`, trust, u.ID)
+			u.TrustLevel = trust
+		}
+		_, _ = st.WriteDB.ExecContext(ctx, `
+			INSERT INTO user_question_records (user_id, course_id, question_id, attempts, last_attempt_at_ms, last_result)
+			VALUES (?, 'mayuan', 'mayuan:q-10', 1, 1700000000000, 'correct')
+		`, u.ID)
+		return u
+	}
+
+	author := mkUser("author", 1)
+	r1 := mkUser("rep1", 2)
+	r2 := mkUser("rep2", 2)
+	r3 := mkUser("rep3", 2)
+	rSameIP := mkUser("repsameip", 0)
+
+	svc := NewService(st, NewDefaultFilter())
+
+	// 1. First comment without accepting pledge fails with ErrPledgeRequired
+	_, _, err = svc.CreateCommentWithOptions(ctx, *author, CreateCommentOptions{
+		CourseID:   "mayuan",
+		QuestionID: "mayuan:q-10",
+		Tag:        "mnemonic",
+		Content:    "首次评论未签公约应该被拦截",
+	})
+	if err != ErrPledgeRequired {
+		t.Fatalf("expected ErrPledgeRequired, got %v", err)
+	}
+
+	// 2. Submitting with PledgeAccepted: true persists pledge and succeeds
+	c, shadow, err := svc.CreateCommentWithOptions(ctx, *author, CreateCommentOptions{
+		CourseID:       "mayuan",
+		QuestionID:     "mayuan:q-10",
+		Tag:            "mnemonic",
+		Content:        "实践是检验真理的唯一标准，牢记唯一二字",
+		PledgeAccepted: true,
+	})
+	if err != nil || shadow || c.Status != "approved" {
+		t.Fatalf("expected approved comment with pledge, got c=%+v shadow=%v err=%v", c, shadow, err)
+	}
+
+	// 3. Gibberish / repetition flood blocked
+	if _, _, err := svc.CreateCommentWithOptions(ctx, *author, CreateCommentOptions{
+		CourseID:   "mayuan",
+		QuestionID: "mayuan:q-10",
+		Tag:        "trap",
+		Content:    "！！！！！！！！！！！！！！！！",
+	}); err == nil {
+		t.Fatal("expected gibberish/symbol flood to be blocked")
+	}
+
+	// 4. Duplicate content blocked
+	if _, _, err := svc.CreateCommentWithOptions(ctx, *author, CreateCommentOptions{
+		CourseID:   "mayuan",
+		QuestionID: "mayuan:q-10",
+		Tag:        "mnemonic",
+		Content:    "实践是检验真理的唯一标准，牢记唯一二字",
+	}); err != ErrDuplicateContent {
+		t.Fatalf("expected ErrDuplicateContent, got %v", err)
+	}
+
+	// 5. Self-report forbidden
+	if _, _, err := svc.ReportComment(ctx, *author, c.ID, "spam_ad", "test", "1.1.1.0/24"); err != ErrSelfReportForbidden {
+		t.Fatalf("expected ErrSelfReportForbidden, got %v", err)
+	}
+
+	// 6. First valid report + duplicate report conflict
+	autoHidden, cnt, err := svc.ReportComment(ctx, *r1, c.ID, "misleading", "解释有误", "10.0.1.0/24")
+	if err != nil || autoHidden || cnt != 1 {
+		t.Fatalf("rep1 report unexpected: hidden=%v cnt=%d err=%v", autoHidden, cnt, err)
+	}
+	if _, _, err := svc.ReportComment(ctx, *r1, c.ID, "spam_ad", "again", "10.0.1.0/24"); err != ErrAlreadyReported {
+		t.Fatalf("expected ErrAlreadyReported, got %v", err)
+	}
+
+	// 7. Same IP-prefix report gets brigading discount (still only 2 reporters, not hidden)
+	autoHidden, cnt, err = svc.ReportComment(ctx, *rSameIP, c.ID, "spam_ad", "same ip", "10.0.1.0/24")
+	if err != nil || autoHidden || cnt != 2 {
+		t.Fatalf("same-ip report unexpected: hidden=%v cnt=%d err=%v", autoHidden, cnt, err)
+	}
+	var wSameIP float64
+	_ = st.ReadDB.QueryRowContext(ctx, `SELECT weight FROM comment_reports WHERE comment_id = ? AND reporter_id = ?`, c.ID, rSameIP.ID).Scan(&wSameIP)
+	if wSameIP >= 0.5 {
+		t.Fatalf("expected IP brigading discount to lower weight < 0.5, got %v", wSameIP)
+	}
+
+	// 8. Because rSameIP was IP-brigade discounted (0.25), r1(0.90) + rSameIP(0.25) + r2(0.90) = 2.05 < 2.20 -> NOT hidden yet!
+	autoHidden, cnt, err = svc.ReportComment(ctx, *r2, c.ID, "misleading", "确实容易误导", "10.0.2.0/24")
+	if err != nil || autoHidden || cnt != 3 {
+		t.Fatalf("expected IP-discounted total (2.05) not to hide yet, hidden=%v cnt=%d err=%v", autoHidden, cnt, err)
+	}
+
+	// 9. 4th reporter (3rd independent IP) pushes weighted sum to 2.95 >= 2.20 -> auto-hidden to pending!
+	autoHidden, cnt, err = svc.ReportComment(ctx, *r3, c.ID, "misleading", "确实有误", "10.0.3.0/24")
+	if err != nil || !autoHidden || cnt != 4 {
+		t.Fatalf("expected auto-hide on 3rd independent IP report, hidden=%v cnt=%d err=%v", autoHidden, cnt, err)
+	}
+
+	// Admin reported queue surfaces the comment with reportCount = 4
+	repList, total, err := svc.AdminListComments(ctx, "reported", "mayuan", "", 20, 0)
+	if err != nil || total != 1 || len(repList) != 1 || repList[0].ReportCount != 4 {
+		t.Fatalf("expected 1 reported comment with count 4, got total=%d list=%+v err=%v", total, repList, err)
+	}
+
+	// Admin rejects -> marks reports actioned and records strike on author
+	if n, err := svc.AdminModerateComments(ctx, []int64{c.ID}, "reject"); err != nil || n != 1 {
+		t.Fatalf("admin reject failed: n=%d err=%v", n, err)
+	}
+	var strikes int
+	_ = st.ReadDB.QueryRowContext(ctx, `SELECT abuse_strikes FROM user_community_meta WHERE user_id = ?`, author.ID).Scan(&strikes)
+	if strikes != 1 {
+		t.Fatalf("expected author to receive 1 strike after reject, got %d", strikes)
+	}
+	var openReports int
+	_ = st.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM comment_reports WHERE comment_id = ? AND status = 'open'`, c.ID).Scan(&openReports)
+	if openReports != 0 {
+		t.Fatalf("expected open reports resolved after reject, got %d", openReports)
+	}
+}

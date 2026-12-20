@@ -1,4 +1,4 @@
-import { KeyRound, MessageSquare, Shield, Users, Wrench } from 'lucide-react';
+import { BarChart3, KeyRound, MessageSquare, Shield, Users, Wrench } from 'lucide-react';
 import React, { useState } from 'react';
 import { Badge, Dialog, InlineAlert, SmoothTabs, type SmoothTabItem } from '../../components/bui';
 import type { CourseConfig } from '../../courses';
@@ -6,6 +6,7 @@ import type { CourseId, Question } from '../../types';
 import { useAuth } from '../auth/AuthContext';
 import { AdminCommentsTab } from './AdminCommentsTab';
 import { AdminErrataTab } from './AdminErrataTab';
+import { AdminOverviewTab } from './AdminOverviewTab';
 import { AdminUsersTab } from './AdminUsersTab';
 import { AdminVaultTab } from './AdminVaultTab';
 
@@ -17,9 +18,10 @@ export interface AdminWorkbenchProps {
   onPatchesChanged?: (courseId: CourseId) => void | Promise<void>;
 }
 
-type AdminTabId = 'errata' | 'comments' | 'vault' | 'users';
+type AdminTabId = 'overview' | 'errata' | 'comments' | 'vault' | 'users';
 
 const ADMIN_TABS: SmoothTabItem[] = [
+  { id: 'overview', title: '数据概览', icon: BarChart3 },
   { id: 'errata', title: '错题纠错与热补丁', icon: Wrench },
   { id: 'comments', title: '评论审核', icon: MessageSquare },
   { id: 'vault', title: '冲刺口令管理', icon: KeyRound },
@@ -33,7 +35,17 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
   onPatchesChanged,
 }) => {
   const { user, isAdmin } = useAuth();
-  const [activeTab, setActiveTab] = useState<AdminTabId>('errata');
+  const [activeTab, setActiveTab] = useState<AdminTabId>('overview');
+  const [commentInitialFilter, setCommentInitialFilter] = useState<'pending' | 'reported' | undefined>(
+    undefined,
+  );
+
+  const handleJumpToTab = (tab: 'errata' | 'comments' | 'vault' | 'users', subFilter?: string) => {
+    if (tab === 'comments' && (subFilter === 'reported' || subFilter === 'pending')) {
+      setCommentInitialFilter(subFilter);
+    }
+    setActiveTab(tab);
+  };
 
   return (
     <Dialog
@@ -69,19 +81,28 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
               <SmoothTabs
                 items={ADMIN_TABS}
                 value={activeTab}
-                onChange={(id) => setActiveTab(id as AdminTabId)}
+                onChange={(id) => {
+                  setCommentInitialFilter(undefined);
+                  setActiveTab(id as AdminTabId);
+                }}
                 label="管理工作台模块"
               />
             </div>
 
             <div className="min-h-[420px]">
+              {activeTab === 'overview' && <AdminOverviewTab onJumpToTab={handleJumpToTab} />}
               {activeTab === 'errata' && (
                 <AdminErrataTab
                   getQuestionById={getQuestionById}
                   onPatchesChanged={onPatchesChanged}
                 />
               )}
-              {activeTab === 'comments' && <AdminCommentsTab />}
+              {activeTab === 'comments' && (
+                <AdminCommentsTab
+                  key={commentInitialFilter ?? 'default'}
+                  initialStatusFilter={commentInitialFilter}
+                />
+              )}
               {activeTab === 'vault' && <AdminVaultTab />}
               {activeTab === 'users' && <AdminUsersTab />}
             </div>
