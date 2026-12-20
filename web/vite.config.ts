@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite';
 const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as {
   version: string;
 };
-const appVersion = pkg.version;
+const appVersion = (process.env.APP_VERSION || pkg.version).trim().replace(/^v/i, '');
 
 function injectSwVersionPlugin(version: string, outDirName: string): Plugin {
   return {

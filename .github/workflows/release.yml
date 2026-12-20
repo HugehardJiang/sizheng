@@ -90,6 +90,8 @@ jobs:
 
       - name: Run Web lint, tests & production build
         working-directory: web
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           npm ci
           npm run lint
