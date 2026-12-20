@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,7 +63,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/admin/patches", wrap(h.handleUpsertPatch))
 	mux.Handle("DELETE /api/v1/admin/patches/{qid}", wrap(h.handleDeletePatch))
 
-	// Dynamic vault passcodes
+	// Dynamic vault passcodes & DEK status/import
+	mux.Handle("GET /api/v1/admin/vault/keys", wrap(h.handleListVaultKeys))
+	mux.Handle("POST /api/v1/admin/vault/keys/import", wrap(h.handleImportVaultKeys))
 	mux.Handle("GET /api/v1/admin/vault/passcodes", wrap(h.handleListPasscodes))
 	mux.Handle("POST /api/v1/admin/vault/passcodes", wrap(h.handleCreatePasscode))
 	mux.Handle("PATCH /api/v1/admin/vault/passcodes/{id}", wrap(h.handleUpdatePasscode))
@@ -228,6 +231,54 @@ func (h *Handler) handleDeletePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteOK(w, map[string]any{"ok": true})
+}
+
+func (h *Handler) handleListVaultKeys(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	keys, err := h.vault.ListKeyStatus(r.Context())
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "读取冲刺密钥状态失败")
+		return
+	}
+	httpx.WriteOK(w, map[string]any{
+		"ok":   true,
+		"keys": keys,
+	})
+}
+
+func (h *Handler) handleImportVaultKeys(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	const maxBody = 64 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "密钥文件体积超过限制（64 KiB）")
+			return
+		}
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_body", "读取密钥文件失败")
+		return
+	}
+	imported, err := h.vault.ImportDEKsJSON(r.Context(), raw)
+	if err != nil {
+		if errors.Is(err, vault.ErrInvalidDEKPayload) {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid_dek_payload", err.Error())
+			return
+		}
+		httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "导入冲刺密钥失败")
+		return
+	}
+	keys, err := h.vault.ListKeyStatus(r.Context())
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "读取冲刺密钥状态失败")
+		return
+	}
+	httpx.WriteOK(w, map[string]any{
+		"ok":              true,
+		"importedCourses": imported,
+		"keys":            keys,
+	})
 }
 
 func (h *Handler) handleListPasscodes(w http.ResponseWriter, r *http.Request) {

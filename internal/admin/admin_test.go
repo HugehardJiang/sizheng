@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,14 @@ func TestAdminWorkbenchSecurityAndEndpoints(t *testing.T) {
 	mux.ServeHTTP(recForbidden, reqForbidden)
 	if recForbidden.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for student on /admin/settings, got %d", recForbidden.Code)
+	}
+
+	vkStuReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vault/keys", nil)
+	vkStuReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: stuTok})
+	vkStuRec := httptest.NewRecorder()
+	mux.ServeHTTP(vkStuRec, vkStuReq)
+	if vkStuRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for student on /admin/vault/keys, got %d", vkStuRec.Code)
 	}
 
 	// Login as admin -> update settings, create passcode, upsert patch, ban student
@@ -131,5 +140,36 @@ func TestAdminWorkbenchSecurityAndEndpoints(t *testing.T) {
 	_ = json.Unmarshal(getSetRec.Body.Bytes(), &sResp)
 	if sResp.Settings.AuditMode != "strict" || sResp.Settings.LegacyXigaiURL != "http://127.0.0.1:17891" {
 		t.Fatalf("unexpected settings: %+v", sResp)
+	}
+
+	// Vault DEK key status & import endpoints (admin only)
+	vkGetReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vault/keys", nil)
+	vkGetReq.AddCookie(admCookie)
+	vkGetRec := httptest.NewRecorder()
+	mux.ServeHTTP(vkGetRec, vkGetReq)
+	if vkGetRec.Code != http.StatusOK || vkGetRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected GET /admin/vault/keys: code=%d cc=%q body=%s", vkGetRec.Code, vkGetRec.Header().Get("Cache-Control"), vkGetRec.Body.String())
+	}
+
+	badImpReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/vault/keys/import", bytes.NewBufferString(`{"keys":{"mayuan":{"rawKeyB64":"bad"}}}`))
+	badImpReq.AddCookie(admCookie)
+	badImpRec := httptest.NewRecorder()
+	mux.ServeHTTP(badImpRec, badImpReq)
+	if badImpRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid DEK import, got %d %s", badImpRec.Code, badImpRec.Body.String())
+	}
+
+	myKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x44}, 64))
+	xgKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x55}, 64))
+	goodBody := `{"keys":{"mayuan":{"courseId":"mayuan","rawKeyB64":"` + myKey + `","vaultHash":"h1"},"xigai":{"courseId":"xigai","rawKeyB64":"` + xgKey + `","vaultHash":"h2"}}}`
+	goodImpReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/vault/keys/import", bytes.NewBufferString(goodBody))
+	goodImpReq.AddCookie(admCookie)
+	goodImpRec := httptest.NewRecorder()
+	mux.ServeHTTP(goodImpRec, goodImpReq)
+	if goodImpRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on valid DEK import, got %d %s", goodImpRec.Code, goodImpRec.Body.String())
+	}
+	if bytes.Contains(goodImpRec.Body.Bytes(), []byte(myKey)) || bytes.Contains(goodImpRec.Body.Bytes(), []byte(xgKey)) {
+		t.Fatalf("import response leaked raw DEK: %s", goodImpRec.Body.String())
 	}
 }

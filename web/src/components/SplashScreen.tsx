@@ -11,7 +11,7 @@ interface SplashScreenProps {
 }
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
-  courseName = '布谷思政通',
+  courseName = '思政备考通',
   daysLeft,
   streakDays,
   onFinish,
@@ -85,7 +85,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       {visible && (
         <motion.div
           role="dialog"
-          aria-label="欢迎进入布谷思政通"
+          aria-label="欢迎进入思政备考通"
           onClick={dismiss}
           initial={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -115,7 +115,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               style={enterStyle(2)}
               className="bui-enter bui-mono mt-2 text-xs tracking-[0.24em] text-zinc-500 uppercase dark:text-zinc-400"
             >
-              期末机考 · 离线备考系统
+              马原 · 习概 · 期末机考备考系统
             </p>
 
             <div

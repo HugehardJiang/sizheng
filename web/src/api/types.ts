@@ -336,6 +336,24 @@ export interface AdminVaultPasscodesResponse {
   passcodes: AdminVaultPasscodeDTO[];
 }
 
+export interface AdminVaultKeyStatusDTO {
+  courseId: string;
+  configured: boolean;
+  vaultHash?: string;
+  updatedAt?: number;
+}
+
+export interface AdminVaultKeysResponse {
+  ok: true;
+  keys: AdminVaultKeyStatusDTO[];
+}
+
+export interface AdminVaultKeysImportResponse {
+  ok: true;
+  importedCourses: string[];
+  keys: AdminVaultKeyStatusDTO[];
+}
+
 export interface AdminSiteSettingsDTO {
   auditMode: AdminAuditMode;
   legacyMayuanUrl: string;

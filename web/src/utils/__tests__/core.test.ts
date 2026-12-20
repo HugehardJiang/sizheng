@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { COURSES_BY_ID } from '../../courses';
 import type { CourseBundle, Question } from '../../types';
 import {
   calculateExamScore,
@@ -212,5 +213,13 @@ describe('notesLoader & vaultCrypto DEK round-trip', () => {
     };
     const decrypted = await decryptVaultWithRawKey(dekEnvelope, rawKeyB64, { forcePureJs: true });
     expect(decrypted.guide.title).toBe('冲刺指南');
+  });
+});
+
+describe('course default exam dates', () => {
+  it('uses Jan 6 for mayuan and Jan 14 for xigai', () => {
+    const ref = new Date(2026, 11, 20);
+    expect(COURSES_BY_ID.mayuan.getDefaultExamDate(ref)).toBe('2027-01-06');
+    expect(COURSES_BY_ID.xigai.getDefaultExamDate(ref)).toBe('2027-01-14');
   });
 });

@@ -78,7 +78,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <div className="mb-4 flex items-center gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-800">
             <BuugooLogo size={26} />
             <span className="text-sm font-bold tracking-tight text-zinc-950 dark:text-white">
-              布谷思政通
+              思政备考通
             </span>
           </div>
 

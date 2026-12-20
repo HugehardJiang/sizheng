@@ -44,7 +44,7 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
       title={
         <span className="flex items-center gap-2">
           <Shield aria-hidden="true" className="size-4 text-zinc-700 dark:text-zinc-300" />
-          <span>布谷思政通 · 管理工作台</span>
+          <span>思政备考通 · 管理工作台</span>
           <Badge variant="outline" size="sm">
             Admin
           </Badge>

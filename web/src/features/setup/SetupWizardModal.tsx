@@ -351,7 +351,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
           <div className="flex justify-end">
             <Button size="sm" onClick={onCompleted} className="gap-1.5">
               <CheckCircle2 aria-hidden="true" className="size-4" />
-              <span>立即进入布谷思政通</span>
+              <span>立即进入思政备考通</span>
             </Button>
           </div>
         ) : alreadyLocked ? (

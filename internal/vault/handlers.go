@@ -55,6 +55,10 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux, authSvc *auth.Service, ipEx
 		}
 		res, err := s.Unlock(r.Context(), req.Passcode, req.CourseID, userID)
 		if err != nil {
+			if errors.Is(err, ErrVaultKeysNotConfigured) {
+				httpx.WriteError(w, http.StatusServiceUnavailable, "vault_keys_not_configured", err.Error())
+				return
+			}
 			if errors.Is(err, ErrInvalidPasscode) {
 				httpx.WriteError(w, http.StatusForbidden, "invalid_passcode", err.Error())
 				return

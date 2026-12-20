@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -171,7 +172,9 @@ func TestVaultImportDEKsLiveAndDBDirAutoload(t *testing.T) {
 		t.Fatalf("vault add failed: %v", err)
 	}
 	dekFile := filepath.Join(tmp, "private_deks.json")
-	dekJSON := `{"generatedAt":"2026-12-20T00:00:00Z","keys":{"mayuan":{"courseId":"mayuan","rawKeyB64":"LIVE_DEK_MY","vaultHash":"h1"},"xigai":{"courseId":"xigai","rawKeyB64":"LIVE_DEK_XG","vaultHash":"h2"}}}`
+	myKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 64))
+	xgKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, 64))
+	dekJSON := `{"generatedAt":"2026-12-20T00:00:00Z","keys":{"mayuan":{"courseId":"mayuan","rawKeyB64":"` + myKey + `","vaultHash":"h1"},"xigai":{"courseId":"xigai","rawKeyB64":"` + xgKey + `","vaultHash":"h2"}}}`
 	if err := os.WriteFile(dekFile, []byte(dekJSON), 0o600); err != nil {
 		t.Fatalf("write dek file: %v", err)
 	}
@@ -190,7 +193,7 @@ func TestVaultImportDEKsLiveAndDBDirAutoload(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 	_ = resp.Body.Close()
-	if !body.OK || body.RawKeys["mayuan"] != "LIVE_DEK_MY" || body.RawKeys["xigai"] != "LIVE_DEK_XG" {
+	if !body.OK || body.RawKeys["mayuan"] != myKey || body.RawKeys["xigai"] != xgKey {
 		t.Fatalf("expected live-imported DEKs, got %+v", body)
 	}
 
@@ -213,7 +216,7 @@ func TestVaultImportDEKsLiveAndDBDirAutoload(t *testing.T) {
 		t.Fatalf("create passcode: %v", err)
 	}
 	res, err := app2.Vault.Unlock(ctx, "AUTO2026", "", 0)
-	if err != nil || res.RawKeys["mayuan"] != "LIVE_DEK_MY" {
+	if err != nil || res.RawKeys["mayuan"] != myKey {
 		t.Fatalf("expected db-dir vault_deks.json auto-loaded, got res=%+v err=%v", res, err)
 	}
 }

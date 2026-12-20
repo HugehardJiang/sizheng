@@ -104,7 +104,7 @@ export const AuthDialog: React.FC<AuthDialogProps> = ({
       open={open}
       onClose={handleClose}
       size="sm"
-      title={mode === 'login' ? '登录布谷思政通' : '创建云同步账号'}
+      title={mode === 'login' ? '登录云同步账号' : '创建云同步账号'}
       description="本地刷题进度将在登录后自动无损合并上云，支持多设备实时增量同步。"
     >
       <div className="space-y-4 p-4 sm:p-5">

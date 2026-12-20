@@ -1,7 +1,11 @@
 package vault
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -83,5 +87,84 @@ func TestVaultPasscodeLifecycleAndSecurityBounds(t *testing.T) {
 	list, err := svc.ListPasscodes(ctx)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("list passcodes: %v len=%d", err, len(list))
+	}
+}
+
+func TestVaultMissingDEKsAndImportValidation(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "vault_empty.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	svc, err := NewService(ctx, st, "secret-test")
+	if err != nil {
+		t.Fatalf("new vault service: %v", err)
+	}
+
+	// Unconfigured server reports configured=false for known courses
+	status, err := svc.ListKeyStatus(ctx)
+	if err != nil || len(status) != 2 || status[0].Configured || status[1].Configured {
+		t.Fatalf("unexpected initial key status: %+v err=%v", status, err)
+	}
+
+	// Unlock without DEKs must return ErrVaultKeysNotConfigured and NOT increment used_count
+	p, err := svc.CreatePasscode(ctx, "NEEDDEK", "all", "test", 1, nil, nil)
+	if err != nil {
+		t.Fatalf("create passcode: %v", err)
+	}
+	if _, err := svc.Unlock(ctx, "NEEDDEK", "mayuan", 0); !errors.Is(err, ErrVaultKeysNotConfigured) {
+		t.Fatalf("expected ErrVaultKeysNotConfigured, got %v", err)
+	}
+	list, err := svc.ListPasscodes(ctx)
+	if err != nil || len(list) != 1 || list[0].UsedCount != 0 {
+		t.Fatalf("expected used_count to stay 0, got list=%+v err=%v", list, err)
+	}
+
+	// Reject malformed / empty / wrong-length base64 DEK payloads
+	for _, bad := range []string{
+		`not-json`,
+		`{"keys":{}}`,
+		`{"keys":{"mayuan":{"courseId":"mayuan","rawKeyB64":"not-base64!!!"}}}`,
+		`{"keys":{"mayuan":{"courseId":"mayuan","rawKeyB64":"` + base64.StdEncoding.EncodeToString([]byte("too-short")) + `"}}}`,
+	} {
+		if _, err := svc.ImportDEKsJSON(ctx, []byte(bad)); !errors.Is(err, ErrInvalidDEKPayload) {
+			t.Fatalf("expected ErrInvalidDEKPayload for %q, got %v", bad, err)
+		}
+	}
+
+	// Import valid 64-byte base64 DEKs for mayuan only
+	myKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x33}, 64))
+	imported, err := svc.ImportDEKsJSON(ctx, []byte(`{"keys":{"mayuan":{"courseId":"mayuan","rawKeyB64":"`+myKey+`","vaultHash":"vh-my"}}}`))
+	if err != nil || len(imported) != 1 || imported[0] != "mayuan" {
+		t.Fatalf("import valid DEK failed: imported=%v err=%v", imported, err)
+	}
+
+	// ListKeyStatus must show mayuan=true, xigai=false and NEVER include rawKeyB64
+	status, err = svc.ListKeyStatus(ctx)
+	if err != nil {
+		t.Fatalf("ListKeyStatus failed: %v", err)
+	}
+	rawJSON, _ := json.Marshal(status)
+	if bytes.Contains(rawJSON, []byte(myKey)) {
+		t.Fatalf("ListKeyStatus leaked raw_key_b64: %s", rawJSON)
+	}
+	if status[0].CourseID != "mayuan" || !status[0].Configured || status[1].CourseID != "xigai" || status[1].Configured {
+		t.Fatalf("unexpected key status after partial import: %+v", status)
+	}
+
+	// Unlocking xigai still fails with ErrVaultKeysNotConfigured without burning used_count
+	if _, err := svc.Unlock(ctx, "NEEDDEK", "xigai", 0); !errors.Is(err, ErrVaultKeysNotConfigured) {
+		t.Fatalf("expected ErrVaultKeysNotConfigured for xigai, got %v", err)
+	}
+	// Unlocking mayuan succeeds and increments used_count to 1
+	res, err := svc.Unlock(ctx, "NEEDDEK", "mayuan", 0)
+	if err != nil || res.RawKeys["mayuan"] != myKey {
+		t.Fatalf("unlock mayuan failed: res=%+v err=%v", res, err)
+	}
+	list, _ = svc.ListPasscodes(ctx)
+	if list[0].ID != p.ID || list[0].UsedCount != 1 {
+		t.Fatalf("expected used_count=1, got %+v", list)
 	}
 }

@@ -465,7 +465,7 @@ function AppShell() {
   // Keep document title & telemetry collector synced with active course
   useEffect(() => {
     telemetryCollector.setCourseId(activeCourse);
-    document.title = `${courseConfig.shortName} · 布谷思政通`;
+    document.title = `${courseConfig.shortName} · 思政备考通`;
   }, [activeCourse, courseConfig.shortName]);
 
   // Decrypt active course vault automatically whenever DEK is present
@@ -1852,7 +1852,7 @@ function AppShell() {
       <div className="relative min-h-screen bg-white text-zinc-950 transition-colors duration-150 dark:bg-zinc-950 dark:text-zinc-50">
         {showSplash && (
           <SplashScreen
-            courseName={courseConfig.name}
+            courseName="思政备考通"
             daysLeft={daysLeft}
             streakDays={dailyStats.streakDays}
             onFinish={handleFinishSplash}
@@ -2079,8 +2079,8 @@ function AppShell() {
 
             <footer className="mx-auto mt-10 flex max-w-[1380px] flex-col items-center justify-center gap-1.5 border-t border-black/[0.06] px-4 pt-6 text-xs text-zinc-400 sm:flex-row sm:gap-3 sm:px-6 dark:border-white/[0.08] dark:text-zinc-500">
               <div className="flex items-center gap-2">
-                <BuugooLogo size={15} />
-                <span>布谷思政通 · 马原 / 习概统一备考 · 离线优先</span>
+                <BuugooLogo size={14} />
+                <span>由布谷 (Buugoo) 出品 · 马原 / 习概统一备考 · 离线优先</span>
               </div>
               <span
                 aria-hidden="true"

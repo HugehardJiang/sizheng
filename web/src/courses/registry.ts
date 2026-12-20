@@ -115,7 +115,7 @@ export const COURSE_LIST: readonly CourseConfig[] = [
       recommendedBankIds: [],
       newBadgeBankIds: ['xigai:jingxuan'],
     },
-    getDefaultExamDate: (now) => computeNextJanExamDate(6, now),
+    getDefaultExamDate: (now) => computeNextJanExamDate(14, now),
   },
 ] as const;
 

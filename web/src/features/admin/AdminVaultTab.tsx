@@ -1,10 +1,13 @@
-import { KeyRound, Loader2, Plus, RefreshCw } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import { KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  type AdminVaultKeyStatusDTO,
   type AdminVaultPasscodeDTO,
   ApiError,
   createAdminVaultPasscode,
   deleteAdminVaultPasscode,
+  importAdminVaultKeys,
+  listAdminVaultKeys,
   listAdminVaultPasscodes,
   updateAdminVaultPasscode,
   type VaultScope,
@@ -26,6 +29,11 @@ const SCOPE_LABELS: Record<VaultScope, string> = {
   xigai: '仅习概',
 };
 
+const COURSE_LABELS: Record<string, string> = {
+  mayuan: '马原',
+  xigai: '习概',
+};
+
 const INPUT_CLASS = cn(
   'h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 placeholder:text-zinc-400',
   'dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50 dark:placeholder:text-zinc-500',
@@ -45,6 +53,9 @@ function formatDateTime(tsMs?: number | null): string {
 
 export const AdminVaultTab: React.FC = () => {
   const [passcodes, setPasscodes] = useState<AdminVaultPasscodeDTO[]>([]);
+  const [keyStatuses, setKeyStatuses] = useState<AdminVaultKeyStatusDTO[]>([]);
+  const [importingKeys, setImportingKeys] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,10 +79,16 @@ export const AdminVaultTab: React.FC = () => {
 
   useEffect(() => {
     const controller = new AbortController();
-    listAdminVaultPasscodes(controller.signal)
-      .then((res) => {
+    Promise.all([
+      listAdminVaultPasscodes(controller.signal),
+      listAdminVaultKeys(controller.signal).catch(() => null),
+    ])
+      .then(([res, keysRes]) => {
         if (!controller.signal.aborted) {
           setPasscodes(res.passcodes ?? []);
+          if (keysRes?.keys) {
+            setKeyStatuses(keysRes.keys);
+          }
           setLoadedAtMs(Date.now());
           setError(null);
         }
@@ -88,6 +105,29 @@ export const AdminVaultTab: React.FC = () => {
       });
     return () => controller.abort();
   }, [reloadNonce]);
+
+  const handleImportDEKFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImportingKeys(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const text = await file.text();
+      const res = await importAdminVaultKeys(text);
+      if (res.keys) {
+        setKeyStatuses(res.keys);
+      }
+      const names = (res.importedCourses ?? []).map((c) => COURSE_LABELS[c] ?? c).join('、');
+      setNotice(`已导入${names || '对应科目'}冲刺密钥，口令现可正常解锁。`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '导入 vault_deks.json 失败');
+    } finally {
+      setImportingKeys(false);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -164,6 +204,8 @@ export const AdminVaultTab: React.FC = () => {
     }
   };
 
+  const hasMissingKey = keyStatuses.some((k) => !k.configured);
+
   return (
     <div className="space-y-4">
       {notice && (
@@ -183,6 +225,69 @@ export const AdminVaultTab: React.FC = () => {
           className="p-3"
         />
       )}
+
+      {/* DEK status & import panel */}
+      <div className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+              <ShieldCheck aria-hidden="true" className="size-3.5 text-zinc-500" />
+              <span>冲刺解密密钥（DEK）状态</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {keyStatuses.length === 0 ? (
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {loading ? '检测中…' : '暂未获取到密钥状态'}
+                </span>
+              ) : (
+                keyStatuses.map((ks) => (
+                  <Badge
+                    key={ks.courseId}
+                    variant={ks.configured ? 'success' : 'warning'}
+                    size="sm"
+                  >
+                    {COURSE_LABELS[ks.courseId] ?? ks.courseId}：
+                    {ks.configured ? '已就绪' : '未导入'}
+                  </Badge>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => void handleImportDEKFile(e)}
+            />
+            <Button
+              type="button"
+              variant={hasMissingKey ? 'default' : 'outline'}
+              size="xs"
+              disabled={importingKeys}
+              onClick={() => fileInputRef.current?.click()}
+              className="gap-1.5"
+            >
+              {importingKeys ? (
+                <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+              ) : (
+                <Upload aria-hidden="true" className="size-3.5" />
+              )}
+              <span>上传导入 vault_deks.json</span>
+            </Button>
+          </div>
+        </div>
+
+        {hasMissingKey && (
+          <InlineAlert
+            tone="warning"
+            description="公开 Release 安装包不包含私有 vault_deks.json。请点击右上角按钮上传本机 data/built/vault_deks.json（或在服务器执行 sizheng vault import-deks），否则口令无法解密对应科目冲刺资料。"
+            className="p-2.5 text-[11px]"
+          />
+        )}
+      </div>
 
       {/* Create form */}
       <form

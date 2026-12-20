@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import type {
   AdminAuditMode,
   AdminCommentsResponse,
@@ -7,6 +7,8 @@ import type {
   AdminSiteSettingsDTO,
   AdminSiteSettingsResponse,
   AdminUsersResponse,
+  AdminVaultKeysImportResponse,
+  AdminVaultKeysResponse,
   AdminVaultPasscodeDTO,
   AdminVaultPasscodesResponse,
   CommentModerationAction,
@@ -197,6 +199,26 @@ export function updateAdminVaultPasscode(
 export function deleteAdminVaultPasscode(id: number): Promise<OkResponse> {
   return apiFetch<OkResponse>(`/api/v1/admin/vault/passcodes/${id}`, {
     method: 'DELETE',
+  });
+}
+
+export function listAdminVaultKeys(signal?: AbortSignal): Promise<AdminVaultKeysResponse> {
+  return apiFetch<AdminVaultKeysResponse>('/api/v1/admin/vault/keys', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function importAdminVaultKeys(rawJsonText: string): Promise<AdminVaultKeysImportResponse> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJsonText);
+  } catch {
+    return Promise.reject(new ApiError(400, 'invalid_dek_payload', '所选文件不是有效的 JSON 格式'));
+  }
+  return apiFetch<AdminVaultKeysImportResponse>('/api/v1/admin/vault/keys/import', {
+    method: 'POST',
+    body: parsed,
   });
 }
 

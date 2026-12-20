@@ -126,28 +126,18 @@ export const Header: React.FC<HeaderProps> = React.memo(
     return (
       <header className="sticky top-0 z-30 border-b border-black/[0.13] bg-white/85 backdrop-blur-md dark:border-white/[0.14] dark:bg-zinc-950/85">
         <div className="mx-auto flex h-14 max-w-[1380px] items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center">
-          {/* Left: Logo + Brand + Compact Course Pill Switcher + Exam Countdown Pill */}
+          {/* Left: Logo + Compact Course Pill Switcher + Exam Countdown Pill */}
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 lg:justify-self-start">
             <button
               type="button"
               onClick={handleLogoTap}
-              aria-label="布谷思政通"
-              className="flex shrink-0 touch-manipulation select-none items-center gap-1.5 bg-transparent py-1 text-left cursor-default focus:outline-none sm:gap-2"
+              aria-label="思政备考通"
+              className="flex shrink-0 touch-manipulation select-none items-center bg-transparent py-1 text-left cursor-default focus:outline-none"
             >
               <span className="inline-flex shrink-0">
                 <BuugooLogo size={24} />
               </span>
-              <span className="hidden truncate text-[15px] leading-none font-semibold tracking-tight text-zinc-950 sm:inline dark:text-white">
-                布谷思政
-              </span>
             </button>
-
-            <span
-              aria-hidden="true"
-              className="hidden text-zinc-300 select-none sm:inline dark:text-zinc-700"
-            >
-              ·
-            </span>
 
             {/* Compact BUI Course Pill Switcher (Alt+1 / Alt+2) */}
             <div

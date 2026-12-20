@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,11 +25,13 @@ import (
 const settingVaultHMACSecret = "vault_hmac_secret"
 
 var (
-	ErrInvalidPasscode   = errors.New("口令无效、已停用、已过期或已达到激活上限")
-	ErrPasscodeDuplicate = errors.New("该冲刺口令已存在")
-	ErrPasscodeNotFound  = errors.New("冲刺口令不存在")
-	ErrInvalidScope      = errors.New("口令适用范围无效")
-	ErrEmptyPasscode     = errors.New("口令长度需在 4-64 位之间")
+	ErrInvalidPasscode        = errors.New("口令无效、已停用、已过期或已达到激活上限")
+	ErrPasscodeDuplicate      = errors.New("该冲刺口令已存在")
+	ErrPasscodeNotFound       = errors.New("冲刺口令不存在")
+	ErrInvalidScope           = errors.New("口令适用范围无效")
+	ErrEmptyPasscode          = errors.New("口令长度需在 4-64 位之间")
+	ErrVaultKeysNotConfigured = errors.New("服务器尚未导入该科目的冲刺资料解密密钥（DEK），请管理员先在「后台 → 冲刺口令管理」导入 vault_deks.json 或在服务器命令行执行 sizheng vault import-deks")
+	ErrInvalidDEKPayload      = errors.New("vault_deks.json 格式无效或未包含有效的科目密钥")
 )
 
 var validScopes = map[string]bool{
@@ -116,15 +119,75 @@ func NewService(ctx context.Context, st *store.Store, envSecret string) (*Servic
 	return svc, nil
 }
 
-// SyncDEKsFromFile reads data/built/vault_deks.json (emitted by sizheng-pack) and upserts into vault_keys.
-func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
-	raw, err := os.ReadFile(path)
+// KeyStatusDTO describes whether a course DEK is configured (never exposing raw_key_b64).
+type KeyStatusDTO struct {
+	CourseID   string `json:"courseId"`
+	Configured bool   `json:"configured"`
+	VaultHash  string `json:"vaultHash,omitempty"`
+	UpdatedAt  int64  `json:"updatedAt,omitempty"`
+}
+
+var defaultKnownCourses = []string{"mayuan", "xigai"}
+
+// ListKeyStatus returns DEK configuration status for known and stored courses without leaking raw keys.
+func (s *Service) ListKeyStatus(ctx context.Context) ([]KeyStatusDTO, error) {
+	rows, err := s.store.ReadDB.QueryContext(ctx, `
+		SELECT course_id, vault_hash, updated_at_ms FROM vault_keys
+	`)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+		return nil, err
 	}
+	defer rows.Close()
+
+	byCourse := make(map[string]KeyStatusDTO, len(defaultKnownCourses))
+	for _, cid := range defaultKnownCourses {
+		byCourse[cid] = KeyStatusDTO{
+			CourseID:   cid,
+			Configured: false,
+		}
+	}
+	for rows.Next() {
+		var cid, vhash string
+		var updatedAt int64
+		if err := rows.Scan(&cid, &vhash, &updatedAt); err != nil {
+			return nil, err
+		}
+		if cid == "" {
+			continue
+		}
+		byCourse[cid] = KeyStatusDTO{
+			CourseID:   cid,
+			Configured: true,
+			VaultHash:  vhash,
+			UpdatedAt:  updatedAt,
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]KeyStatusDTO, 0, len(byCourse))
+	seen := make(map[string]bool, len(byCourse))
+	for _, cid := range defaultKnownCourses {
+		out = append(out, byCourse[cid])
+		seen[cid] = true
+	}
+	var extras []string
+	for cid := range byCourse {
+		if !seen[cid] {
+			extras = append(extras, cid)
+		}
+	}
+	sort.Strings(extras)
+	for _, cid := range extras {
+		out = append(out, byCourse[cid])
+	}
+	return out, nil
+}
+
+// ImportDEKsJSON validates raw vault_deks.json bytes, upserts 64-byte base64 DEKs into vault_keys,
+// reloads the in-memory cache, and broadcasts a Redis vault:reload event.
+func (s *Service) ImportDEKsJSON(ctx context.Context, raw []byte) ([]string, error) {
 	var doc struct {
 		Keys map[string]struct {
 			CourseID  string `json:"courseId"`
@@ -133,8 +196,41 @@ func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
 		} `json:"keys"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("parse vault_deks.json: %w", err)
+		return nil, ErrInvalidDEKPayload
 	}
+	if len(doc.Keys) == 0 {
+		return nil, ErrInvalidDEKPayload
+	}
+
+	type validatedEntry struct {
+		courseID  string
+		rawKeyB64 string
+		vaultHash string
+	}
+	entries := make([]validatedEntry, 0, len(doc.Keys))
+	for cid, entry := range doc.Keys {
+		courseID := strings.TrimSpace(entry.CourseID)
+		if courseID == "" {
+			courseID = strings.TrimSpace(cid)
+		}
+		keyB64 := strings.TrimSpace(entry.RawKeyB64)
+		if courseID == "" || keyB64 == "" {
+			return nil, ErrInvalidDEKPayload
+		}
+		decoded, err := base64.StdEncoding.DecodeString(keyB64)
+		if err != nil || len(decoded) != 64 {
+			return nil, ErrInvalidDEKPayload
+		}
+		entries = append(entries, validatedEntry{
+			courseID:  courseID,
+			rawKeyB64: keyB64,
+			vaultHash: strings.TrimSpace(entry.VaultHash),
+		})
+	}
+	if len(entries) == 0 {
+		return nil, ErrInvalidDEKPayload
+	}
+
 	nowMs := time.Now().UnixMilli()
 	upsertSQL := `
 		INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
@@ -154,32 +250,53 @@ func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
 				updated_at_ms = VALUES(updated_at_ms)
 		`
 	}
-	err = s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		for cid, entry := range doc.Keys {
-			courseID := entry.CourseID
-			if courseID == "" {
-				courseID = cid
-			}
-			if courseID == "" || entry.RawKeyB64 == "" {
-				continue
-			}
-			_, err := tx.ExecContext(ctx, upsertSQL, courseID, entry.RawKeyB64, entry.VaultHash, nowMs)
-			if err != nil {
+	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		for _, entry := range entries {
+			if _, err := tx.ExecContext(ctx, upsertSQL, entry.courseID, entry.rawKeyB64, entry.vaultHash, nowMs); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.ReloadKeys(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	if s.distCache != nil {
 		_ = s.distCache.PublishEvent(ctx, "vault:reload")
 	}
-	return nil
+
+	imported := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		imported = append(imported, entry.courseID)
+	}
+	sort.Strings(imported)
+	return imported, nil
+}
+
+// ImportDEKsFile reads a vault_deks.json file from disk and imports its validated DEKs.
+func (s *Service) ImportDEKsFile(ctx context.Context, path string) ([]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return s.ImportDEKsJSON(ctx, raw)
+}
+
+// SyncDEKsFromFile reads data/built/vault_deks.json (emitted by sizheng-pack) and upserts into vault_keys.
+// Missing files are ignored silently for zero-secret startup.
+func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	_, err = s.ImportDEKsJSON(ctx, raw)
+	return err
 }
 
 // UpsertKey inserts or updates a single course DEK (useful for tests & CLI).
@@ -301,6 +418,12 @@ func (s *Service) Unlock(ctx context.Context, passcode, requestedCourse string, 
 		}
 		if requestedCourse != "" && scope != "all" && scope != requestedCourse {
 			return ErrInvalidPasscode
+		}
+
+		// Guard BEFORE incrementing used_count so missing server DEKs never waste activations or emit misleading errors.
+		avail := s.keysForScope(scope)
+		if len(avail) == 0 || (requestedCourse != "" && avail[requestedCourse] == "") {
+			return ErrVaultKeysNotConfigured
 		}
 
 		res, err := tx.ExecContext(ctx, `
