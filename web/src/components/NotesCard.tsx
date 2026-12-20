@@ -139,7 +139,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
 
     return (
       <Card radius="2xl" surface="default" className="bui-enter overflow-hidden">
-        <CardHeader className="gap-4 pb-5">
+        <CardHeader className="gap-3 p-4 pb-4 sm:gap-4 sm:p-6 sm:pb-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
             <div className="min-w-0 sm:min-w-[240px] sm:flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -153,7 +153,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                 )}
               </div>
 
-              <h2 className="mt-2.5 text-xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+              <h2 className="mt-2 text-lg font-semibold tracking-tight text-zinc-950 sm:mt-2.5 sm:text-xl dark:text-zinc-50">
                 {note?.title || section.title}
               </h2>
 
@@ -164,7 +164,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
               <Button
                 data-tour="cloze-toggle"
                 variant={clozeMode ? 'secondary' : 'outline'}
@@ -178,7 +178,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                   onClozeModeChange?.(next);
                 }}
                 className={cn(
-                  'gap-1.5',
+                  'h-9 touch-manipulation justify-center gap-1.5 sm:h-8',
                   clozeMode &&
                     'border border-zinc-900 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200',
                 )}
@@ -197,7 +197,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                   variant="default"
                   size="sm"
                   onClick={onStartPractice}
-                  className="gap-1.5"
+                  className="h-9 touch-manipulation justify-center gap-1.5 sm:h-8"
                 >
                   <span>开始本节刷题 ({totalQuestions})</span>
                   <ArrowRight aria-hidden="true" className="size-3.5" />

@@ -506,7 +506,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
         surface="default"
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
-        className="bui-enter relative mb-20 overflow-hidden sm:mb-0"
+        className="bui-enter relative mb-24 overflow-hidden sm:mb-0"
       >
         {/* Compact Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-5 sm:py-3 dark:border-zinc-800">
@@ -752,7 +752,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
                       isInstant ? submitInstant(opt.key) : toggleMultiOption(opt.key)
                     }
                     className={cn(
-                      'group relative flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:px-4 sm:py-3',
+                      'group relative flex min-h-[50px] w-full touch-manipulation items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:min-h-[48px] sm:px-4 sm:py-3',
                       cardCls,
                       FOCUS_RING_INSET,
                     )}
@@ -852,6 +852,8 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
         isInstant={isInstant}
         isGraded={Boolean(currentGraded)}
         draftCount={draftMulti.length}
+        isBookmarked={isBookmarked}
+        onToggleBookmark={() => onToggleBookmark(currentQuestion.id)}
         onPrev={goPrev}
         onNext={goNext}
         onSubmitMulti={submitMulti}

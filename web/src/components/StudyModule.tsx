@@ -544,13 +544,13 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
 
             {/* Mobile Drawer Trigger */}
             {!zenMode && (
-              <div className="flex items-center justify-between gap-3 lg:hidden">
-                <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex items-center justify-between gap-2 lg:hidden">
+                <div className="flex shrink-0 items-center gap-2">
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setMobileTreeOpen(true)}
-                    className="shrink-0 gap-1.5"
+                    className="h-8 shrink-0 touch-manipulation gap-1.5"
                   >
                     <Menu aria-hidden="true" className="size-3.5" />
                     <span>目录</span>
@@ -560,7 +560,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                       type="button"
                       onClick={() => onChangeBank(curatedBankMeta.id)}
                       className={cn(
-                        'inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100',
+                        'inline-flex h-8 shrink-0 touch-manipulation items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100',
                         FOCUS_RING,
                       )}
                     >
@@ -626,11 +626,13 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
               {/* Main Focus Area: 1 Mode at a Time */}
               <div className="min-w-0 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     <SmoothTabs
                       items={modeTabs}
                       value={activeViewMode}
                       label="学习模式"
+                      tablistClassName="w-full sm:w-auto"
+                      tabClassName="flex-1 justify-center sm:flex-initial"
                       onChange={(id) => {
                         const nextView = id as 'notes' | 'practice';
                         onHighlightPoint(null);
@@ -641,7 +643,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                       }}
                     />
 
-                    {sectionQuestions.length > 0 && (
+                    {activeViewMode === 'practice' && sectionQuestions.length > 0 && (
                       <Button
                         variant={skipLowValue && canFilterLowValue ? 'default' : 'outline'}
                         size="pill"

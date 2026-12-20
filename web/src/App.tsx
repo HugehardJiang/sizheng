@@ -1822,7 +1822,7 @@ function AppShell() {
             type="button"
             onClick={handleOpenSetupModal}
             title="打开首次运行初始化配置向导"
-            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
+            className="hidden h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 md:inline-flex dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
           >
             <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
             <span>待初始化配置</span>
@@ -1885,6 +1885,17 @@ function AppShell() {
             onOpenRadar={handleOpenRadar}
             vaultUnlocked={Boolean(activeVaultData)}
             onSecretTrigger={handleSecretTrigger}
+            fontScale={fontScale}
+            onCycleFontScale={handleCycleFontScale}
+            zenMode={zenMode}
+            onToggleZenMode={handleToggleZenMode}
+            onQuickSprint={handleGlobalQuickSprint}
+            isAdmin={isAdmin}
+            onOpenAdmin={isAdmin ? () => setAdminOpen(true) : undefined}
+            needsSetupPending={Boolean(
+              needsSetup && setupWizardDismissed && !setupWizardManualOpen,
+            )}
+            onOpenSetup={handleOpenSetupModal}
           />
 
           <main className="pb-12">

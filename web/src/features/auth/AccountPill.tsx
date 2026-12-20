@@ -88,7 +88,7 @@ export const AccountPill: React.FC<AccountPillProps> = React.memo(
             aria-label="打开管理后台"
             title="管理后台"
             className={cn(
-              'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-medium text-zinc-700 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 sm:px-2.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-50',
+              'hidden h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-medium text-zinc-700 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 md:inline-flex md:px-2.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-50',
               FOCUS_RING,
             )}
           >

@@ -30,31 +30,45 @@ export const DailyMomentumBar: React.FC<DailyMomentumBarProps> = React.memo(
     }
 
     return (
-      <Card radius="2xl" surface="default" className="bui-enter px-3.5 py-3 sm:px-5 sm:py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <Card radius="2xl" surface="default" className="bui-enter px-3 py-2.5 sm:px-5 sm:py-3.5">
+        <div className="flex items-center justify-between gap-2.5 sm:flex-wrap sm:gap-3">
           <button
             type="button"
             onClick={onCycleGoal}
             title="点击切换每日目标 (20 / 30 / 50 / 80 题)"
             className={cn(
-              'group -m-1.5 flex items-center gap-3.5 rounded-xl p-1.5 text-left transition-colors duration-150 hover:bg-zinc-50 dark:hover:bg-zinc-900/60',
+              'group -m-1.5 flex min-w-0 items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors duration-150 hover:bg-zinc-50 sm:gap-3.5 dark:hover:bg-zinc-900/60',
               FOCUS_RING,
             )}
           >
-            <ProgressRing
-              size={46}
-              strokeWidth={4}
-              percent={pct}
-              tone={goalDone ? 'success' : 'default'}
-            >
-              <span className="text-[11px] font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
-                <RollingNumber value={pct} />%
-              </span>
-            </ProgressRing>
+            <div className="shrink-0 sm:hidden">
+              <ProgressRing
+                size={36}
+                strokeWidth={3.5}
+                percent={pct}
+                tone={goalDone ? 'success' : 'default'}
+              >
+                <span className="text-[10px] font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
+                  <RollingNumber value={pct} />%
+                </span>
+              </ProgressRing>
+            </div>
+            <div className="hidden shrink-0 sm:block">
+              <ProgressRing
+                size={46}
+                strokeWidth={4}
+                percent={pct}
+                tone={goalDone ? 'success' : 'default'}
+              >
+                <span className="text-[11px] font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
+                  <RollingNumber value={pct} />%
+                </span>
+              </ProgressRing>
+            </div>
 
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-zinc-950 sm:text-sm dark:text-zinc-50">
                   今日{' '}
                   <RollingNumber
                     value={stats.answered}
@@ -64,14 +78,17 @@ export const DailyMomentumBar: React.FC<DailyMomentumBarProps> = React.memo(
                   <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
                     {stats.dailyGoal}
                   </span>{' '}
-                  题
+                  <span className="hidden sm:inline">题</span>
                 </span>
 
                 <StatusPill
                   tone={stats.streakDays > 0 ? 'warning' : 'neutral'}
                   icon={<Flame aria-hidden="true" className="size-3" />}
                 >
-                  连续 <RollingNumber value={stats.streakDays} /> 天
+                  <span className="hidden sm:inline">连续 </span>
+                  <RollingNumber value={stats.streakDays} />
+                  <span className="sm:hidden">天</span>
+                  <span className="hidden sm:inline"> 天</span>
                 </StatusPill>
 
                 {goalDone && (
@@ -84,7 +101,7 @@ export const DailyMomentumBar: React.FC<DailyMomentumBarProps> = React.memo(
                 )}
               </div>
 
-              <p className="mt-1 text-xs text-zinc-500 transition-colors duration-150 group-hover:text-zinc-900 dark:text-zinc-400 dark:group-hover:text-zinc-200">
+              <p className="mt-1 hidden text-xs text-zinc-500 transition-colors duration-150 group-hover:text-zinc-900 sm:block dark:text-zinc-400 dark:group-hover:text-zinc-200">
                 {motivation}
               </p>
             </div>
@@ -94,15 +111,16 @@ export const DailyMomentumBar: React.FC<DailyMomentumBarProps> = React.memo(
             variant="default"
             size="pill"
             onClick={onQuickSprint}
-            className="w-full shrink-0 justify-center gap-1.5 sm:w-auto"
+            className="h-8 shrink-0 touch-manipulation justify-center gap-1 px-3 text-xs sm:h-9 sm:w-auto sm:gap-1.5 sm:px-4"
           >
             <Zap aria-hidden="true" className="size-3.5" />
-            <span>3分钟智能快刷 (10题)</span>
+            <span className="sm:hidden">快刷10题</span>
+            <span className="hidden sm:inline">3分钟智能快刷 (10题)</span>
           </Button>
         </div>
 
         {/* Segmented hairline progress bar */}
-        <div aria-hidden="true" className="mt-3 flex h-1 w-full items-center gap-1">
+        <div aria-hidden="true" className="mt-2 flex h-1 w-full items-center gap-1 sm:mt-3">
           {Array.from({ length: SEGMENTS }, (_, idx) => {
             const isFilled = idx < filledSegments;
             const isPartial = !isFilled && idx === filledSegments && pct > filledSegments * 10;
