@@ -529,22 +529,10 @@ func (e *Engine) FlushNow(ctx context.Context) error {
 	}
 
 	nowMs := time.Now().UnixMilli()
+	isMySQL := e.st.IsMySQL()
 	err := e.st.WithWriteTx(ctx, func(tx *sql.Tx) error {
 		if len(dirtyStates) > 0 {
-			stmt, err := tx.PrepareContext(ctx, `
-				INSERT INTO telemetry_question_stats
-					(course_id, question_id, q_type, n_raw, n_eff, correct_eff, rt_sum_ms, rt_count, elo_b, counters_json, updated_at_ms)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(course_id, question_id) DO UPDATE SET
-					n_raw = excluded.n_raw,
-					n_eff = excluded.n_eff,
-					correct_eff = excluded.correct_eff,
-					rt_sum_ms = excluded.rt_sum_ms,
-					rt_count = excluded.rt_count,
-					elo_b = excluded.elo_b,
-					counters_json = excluded.counters_json,
-					updated_at_ms = excluded.updated_at_ms
-			`)
+			stmt, err := tx.PrepareContext(ctx, questionStatsUpsertSQL(isMySQL))
 			if err != nil {
 				return err
 			}
@@ -581,13 +569,7 @@ func (e *Engine) FlushNow(ctx context.Context) error {
 		}
 
 		if len(rejDeltas) > 0 {
-			rStmt, err := tx.PrepareContext(ctx, `
-				INSERT INTO telemetry_rejection_stats (course_id, reason, count, updated_at_ms)
-				VALUES (?, ?, ?, ?)
-				ON CONFLICT(course_id, reason) DO UPDATE SET
-					count = telemetry_rejection_stats.count + excluded.count,
-					updated_at_ms = excluded.updated_at_ms
-			`)
+			rStmt, err := tx.PrepareContext(ctx, rejectionStatsUpsertSQL(isMySQL))
 			if err != nil {
 				return err
 			}
@@ -706,4 +688,56 @@ func (e *Engine) hashToken(raw string) string {
 
 func shardIndex(key string) uint64 {
 	return xxhash.Sum64String(key) & (numShards - 1)
+}
+
+func questionStatsUpsertSQL(isMySQL bool) string {
+	if isMySQL {
+		return `
+			INSERT INTO telemetry_question_stats
+				(course_id, question_id, q_type, n_raw, n_eff, correct_eff, rt_sum_ms, rt_count, elo_b, counters_json, updated_at_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE
+				n_raw = VALUES(n_raw),
+				n_eff = VALUES(n_eff),
+				correct_eff = VALUES(correct_eff),
+				rt_sum_ms = VALUES(rt_sum_ms),
+				rt_count = VALUES(rt_count),
+				elo_b = VALUES(elo_b),
+				counters_json = VALUES(counters_json),
+				updated_at_ms = VALUES(updated_at_ms)
+		`
+	}
+	return `
+		INSERT INTO telemetry_question_stats
+			(course_id, question_id, q_type, n_raw, n_eff, correct_eff, rt_sum_ms, rt_count, elo_b, counters_json, updated_at_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(course_id, question_id) DO UPDATE SET
+			n_raw = excluded.n_raw,
+			n_eff = excluded.n_eff,
+			correct_eff = excluded.correct_eff,
+			rt_sum_ms = excluded.rt_sum_ms,
+			rt_count = excluded.rt_count,
+			elo_b = excluded.elo_b,
+			counters_json = excluded.counters_json,
+			updated_at_ms = excluded.updated_at_ms
+	`
+}
+
+func rejectionStatsUpsertSQL(isMySQL bool) string {
+	if isMySQL {
+		return `
+			INSERT INTO telemetry_rejection_stats (course_id, reason, count, updated_at_ms)
+			VALUES (?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE
+				count = count + VALUES(count),
+				updated_at_ms = VALUES(updated_at_ms)
+		`
+	}
+	return `
+		INSERT INTO telemetry_rejection_stats (course_id, reason, count, updated_at_ms)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(course_id, reason) DO UPDATE SET
+			count = telemetry_rejection_stats.count + excluded.count,
+			updated_at_ms = excluded.updated_at_ms
+	`
 }

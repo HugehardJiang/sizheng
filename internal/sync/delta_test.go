@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
+
 	"sizheng/internal/auth"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
@@ -155,6 +157,176 @@ func TestLegacyCodeProxyAllowlistAndForwarding(t *testing.T) {
 	for _, bad := range []string{"file:///etc/passwd", "http://127.0.0.1:8080/api", "ftp://example.com", "https://user:pass@example.com"} {
 		if _, err := ValidateLegacyOrigin(bad); err == nil {
 			t.Errorf("expected ValidateLegacyOrigin(%q) to fail", bad)
+		}
+	}
+}
+
+func makeSyntheticRecords(courseID string, n int) map[string]DeltaRecord {
+	m := make(map[string]DeltaRecord, n)
+	baseTS := int64(1_735_000_000_000)
+	for i := 0; i < n; i++ {
+		qid := courseID + ":q-" + string(rune('0'+(i/1000)%10)) + string(rune('0'+(i/100)%10)) + string(rune('0'+(i/10)%10)) + string(rune('0'+i%10))
+		ts := baseTS + int64(i)*15000
+		dur := 12.5
+		res := "correct"
+		wrong := 0
+		if i%5 == 0 {
+			res = "wrong"
+			wrong = 1
+		}
+		m[qid] = DeltaRecord{
+			CourseID:           courseID,
+			QuestionID:         qid,
+			Attempts:           2 + i%3,
+			CorrectCount:       2 + i%3 - wrong,
+			WrongCount:         wrong,
+			ConsecutiveCorrect: 1,
+			InWrongBook:        wrong > 0,
+			Bookmarked:         i%17 == 0,
+			EbbinghausStage:    i % 6,
+			LastAttemptAt:      ts,
+			BookmarkUpdatedAt:  ts,
+			LastResult:         res,
+			LastDurationSec:    &dur,
+			SyncSeq:            int64(i + 1),
+		}
+	}
+	return m
+}
+
+func TestZstdSnapshotCompressionAndLegacyMigration(t *testing.T) {
+	// 1. Verify Zstd compression ratio & lossless round-trip for 1,000 records
+	rec1k := makeSyntheticRecords("xigai", 1000)
+	blob1k, err := EncodeCourseSnapshot(rec1k)
+	if err != nil {
+		t.Fatalf("encode 1k: %v", err)
+	}
+	t.Logf("1,000 records Zstd snapshot size: %d bytes (%.2f KiB)", len(blob1k), float64(len(blob1k))/1024)
+	if len(blob1k) >= 15*1024 {
+		t.Fatalf("expected 1,000 records Zstd snapshot < 15 KiB, got %d B", len(blob1k))
+	}
+	decoded, err := DecodeCourseSnapshot("xigai", blob1k)
+	if err != nil || len(decoded) != 1000 {
+		t.Fatalf("decode 1k failed: len=%d err=%v", len(decoded), err)
+	}
+	for qid, orig := range rec1k {
+		got, ok := decoded[qid]
+		if !ok || got.Attempts != orig.Attempts || got.Bookmarked != orig.Bookmarked || got.LastResult != orig.LastResult || got.SyncSeq != orig.SyncSeq {
+			t.Fatalf("mismatch for %s: got=%+v want=%+v", qid, got, orig)
+		}
+	}
+
+	// 2. Transparent v1.0.0 user_question_records auto-migration + HasAnswered
+	st, err := store.Open(filepath.Join(t.TempDir(), "migrate_snap.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	authSvc := auth.NewService(st, httpx.DefaultIPExtractor())
+	u, err := authSvc.CreateUserCLI(ctx, "legacyuser", "Password123", "Legacy", "", "user")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	// Seed legacy v1.0.0 row in user_question_records
+	_, err = st.WriteDB.ExecContext(ctx, `
+		INSERT INTO user_question_records (user_id, course_id, question_id, attempts, correct_count, wrong_count, in_wrong_book, bookmarked, last_attempt_at_ms, last_result, sync_seq)
+		VALUES (?, 'mayuan', 'mayuan:q-legacy', 2, 2, 0, 0, 1, 1700000000000, 'correct', 5)
+	`, u.ID)
+	if err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+	_, _ = st.WriteDB.ExecContext(ctx, `UPDATE users SET sync_seq = 5 WHERE id = ?`, u.ID)
+
+	delta := NewDeltaService(st)
+	// HasAnswered works BEFORE migration via transparent fallback
+	ok, err := delta.HasAnswered(ctx, u.ID, "mayuan", "mayuan:q-legacy")
+	if err != nil || !ok {
+		t.Fatalf("expected HasAnswered=true before migration, got ok=%v err=%v", ok, err)
+	}
+
+	// Sync a new question on mayuan -> transparently migrates mayuan:q-legacy into user_course_snapshots!
+	resp, err := delta.SyncDelta(ctx, u.ID, DeltaRequest{
+		LastSyncSeq: 0,
+		Records: []DeltaRecord{{
+			CourseID:      "mayuan",
+			QuestionID:    "mayuan:q-new",
+			Attempts:      1,
+			CorrectCount:  1,
+			LastAttemptAt: 1700000100000,
+			LastResult:    "correct",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("sync delta failed: %v", err)
+	}
+	if len(resp.Deltas.Records) != 1 || resp.Deltas.Records[0].QuestionID != "mayuan:q-legacy" {
+		t.Fatalf("expected legacy record returned in delta, got %+v", resp.Deltas.Records)
+	}
+	// Verify legacy rows were cleaned up and snapshot now holds both questions
+	var legacyRemaining int
+	_ = st.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_question_records WHERE user_id = ?`, u.ID).Scan(&legacyRemaining)
+	if legacyRemaining != 0 {
+		t.Fatalf("expected legacy rows cleaned up after migration, got %d", legacyRemaining)
+	}
+	ok1, _ := delta.HasAnswered(ctx, u.ID, "mayuan", "mayuan:q-legacy")
+	ok2, _ := delta.HasAnswered(ctx, u.ID, "mayuan", "mayuan:q-new")
+	ok3, _ := delta.HasAnswered(ctx, u.ID, "mayuan", "mayuan:q-unanswered")
+	if !ok1 || !ok2 || ok3 {
+		t.Fatalf("unexpected HasAnswered after migration: legacy=%v new=%v unanswered=%v", ok1, ok2, ok3)
+	}
+
+	// 3. Crafted overflow qLen (>= 1<<63) returns error cleanly without panicking
+	crafted := []byte{'S', 'Z', 'B', 1, 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01}
+	enc := zstdEncPool.Get().(*zstd.Encoder)
+	craftedZstd := enc.EncodeAll(crafted, nil)
+	zstdEncPool.Put(enc)
+	if _, err := DecodeCourseSnapshot("xigai", craftedZstd); err == nil {
+		t.Fatal("expected corrupt snapshot error on overflowing qLen varint")
+	}
+}
+
+func BenchmarkZstdSnapshot1000Decompress(b *testing.B) {
+	rec := makeSyntheticRecords("xigai", 1000)
+	blob, err := EncodeCourseSnapshot(rec)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := DecodeCourseSnapshot("xigai", blob); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkZstdSnapshot1000MergeRecompress(b *testing.B) {
+	rec := makeSyntheticRecords("xigai", 1000)
+	blob, err := EncodeCourseSnapshot(rec)
+	if err != nil {
+		b.Fatal(err)
+	}
+	incoming := DeltaRecord{
+		CourseID:      "xigai",
+		QuestionID:    "xigai:q-0001",
+		Attempts:      5,
+		CorrectCount:  4,
+		WrongCount:    1,
+		LastAttemptAt: 1_736_000_000_000,
+		LastResult:    "correct",
+		SyncSeq:       9999,
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m, err := DecodeCourseSnapshot("xigai", blob)
+		if err != nil {
+			b.Fatal(err)
+		}
+		merged, _ := mergeQuestionRecord(m[incoming.QuestionID], incoming)
+		m[incoming.QuestionID] = merged
+		if _, err := EncodeCourseSnapshot(m); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

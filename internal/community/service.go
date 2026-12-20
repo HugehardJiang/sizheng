@@ -14,9 +14,15 @@ import (
 	"unicode/utf8"
 
 	"sizheng/internal/auth"
+	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
 )
+
+// AnswerChecker checks whether a user has answered a question (backed by Zstd sync snapshots).
+type AnswerChecker interface {
+	HasAnswered(ctx context.Context, userID int64, courseID, questionID string) (bool, error)
+}
 
 var (
 	ErrAnswerRequired   = errors.New("请先作答本题后再发表讨论")
@@ -68,13 +74,25 @@ type countCacheEntry struct {
 
 // Service manages question-scoped comments, likes, Aho-Corasick filtering, and count caching.
 type Service struct {
-	store  *store.Store
-	filter *ContentFilter
-	minRL  *httpx.SlidingWindowLimiter
-	dayRL  *httpx.SlidingWindowLimiter
+	store         *store.Store
+	distCache     *cache.Cache
+	answerChecker AnswerChecker
+	filter        *ContentFilter
+	minRL         *httpx.SlidingWindowLimiter
+	dayRL         *httpx.SlidingWindowLimiter
 
-	mu          sync.RWMutex
-	countCache  map[string]*countCacheEntry
+	mu         sync.RWMutex
+	countCache map[string]*countCacheEntry
+}
+
+// SetCache attaches an optional distributed Redis/Memory Cache for rate limits and Pub/Sub invalidation.
+func (s *Service) SetCache(c *cache.Cache) {
+	s.distCache = c
+}
+
+// SetAnswerChecker attaches the Zstd-snapshot-backed AnswerChecker for answer-gated posting.
+func (s *Service) SetAnswerChecker(ac AnswerChecker) {
+	s.answerChecker = ac
 }
 
 // NewService constructs a community Service with default Aho-Corasick filter and rate limiters.
@@ -279,30 +297,49 @@ func (s *Service) CreateComment(ctx context.Context, user auth.UserDTO, courseID
 		return nil, false, ErrInvalidContent
 	}
 
-	// Rate limits (admins bypass daily cap? Keep simple: bypass only if admin, or apply generously to regular users).
+	// Rate limits (regular users: 3/min, 30/day; distributed via Redis when enabled).
 	if user.Role != "admin" {
 		key := fmt.Sprintf("u:%d", user.ID)
-		if ok, _, _ := s.minRL.Allow(key); !ok {
-			return nil, false, ErrRateLimited
-		}
-		if ok, _, _ := s.dayRL.Allow(key); !ok {
-			return nil, false, ErrRateLimited
+		if s.distCache != nil {
+			if ok, _ := s.distCache.AllowRateLimit(ctx, "comm_min", key, 3, time.Minute); !ok {
+				return nil, false, ErrRateLimited
+			}
+			if ok, _ := s.distCache.AllowRateLimit(ctx, "comm_day", key, 30, 24*time.Hour); !ok {
+				return nil, false, ErrRateLimited
+			}
+		} else {
+			if ok, _, _ := s.minRL.Allow(key); !ok {
+				return nil, false, ErrRateLimited
+			}
+			if ok, _, _ := s.dayRL.Allow(key); !ok {
+				return nil, false, ErrRateLimited
+			}
 		}
 	}
 
-	// Answer-gating: non-admin must have answered this question in user_question_records.
+	// Answer-gating: non-admin must have answered this question (checked via Zstd snapshots + v1.0.0 fallback).
 	if user.Role != "admin" {
-		var answered int
-		err := s.store.ReadDB.QueryRowContext(ctx, `
-			SELECT 1 FROM user_question_records
-			WHERE user_id = ? AND question_id = ? AND attempts > 0
-			LIMIT 1
-		`, user.ID, qid).Scan(&answered)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, false, ErrAnswerRequired
-		}
-		if err != nil {
-			return nil, false, err
+		if s.answerChecker != nil {
+			hasAns, err := s.answerChecker.HasAnswered(ctx, user.ID, courseID, qid)
+			if err != nil {
+				return nil, false, err
+			}
+			if !hasAns {
+				return nil, false, ErrAnswerRequired
+			}
+		} else {
+			var answered int
+			err := s.store.ReadDB.QueryRowContext(ctx, `
+				SELECT 1 FROM user_question_records
+				WHERE user_id = ? AND question_id = ? AND attempts > 0
+				LIMIT 1
+			`, user.ID, qid).Scan(&answered)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, false, ErrAnswerRequired
+			}
+			if err != nil {
+				return nil, false, err
+			}
 		}
 	}
 
@@ -347,7 +384,12 @@ func (s *Service) CreateComment(ctx context.Context, user auth.UserDTO, courseID
 			trusted := user.TrustLevel >= 1
 			if !trusted {
 				var totalAnswered int
-				_ = s.store.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_question_records WHERE user_id = ? AND attempts > 0`, user.ID).Scan(&totalAnswered)
+				_ = s.store.ReadDB.QueryRowContext(ctx, `SELECT COALESCE(SUM(record_count), 0) FROM user_course_snapshots WHERE user_id = ?`, user.ID).Scan(&totalAnswered)
+				if totalAnswered < 30 {
+					var legacyCnt int
+					_ = s.store.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_question_records WHERE user_id = ? AND attempts > 0`, user.ID).Scan(&legacyCnt)
+					totalAnswered += legacyCnt
+				}
 				trusted = totalAnswered >= 30
 			}
 			if trusted {
@@ -380,6 +422,9 @@ func (s *Service) CreateComment(ctx context.Context, user auth.UserDTO, courseID
 
 	if status == "approved" {
 		s.InvalidateCourseCounts(courseID)
+		if s.distCache != nil {
+			_ = s.distCache.PublishEvent(ctx, "comments:"+courseID)
+		}
 	}
 
 	dto := &CommentDTO{
@@ -423,7 +468,7 @@ func (s *Service) ToggleLike(ctx context.Context, userID, commentID int64) (like
 		}
 		if aff, _ := res.RowsAffected(); aff > 0 {
 			liked = false
-			if _, err := tx.ExecContext(ctx, `UPDATE question_comments SET like_count = MAX(0, like_count - 1) WHERE id = ?`, commentID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE question_comments SET like_count = CASE WHEN like_count > 0 THEN like_count - 1 ELSE 0 END WHERE id = ?`, commentID); err != nil {
 				return err
 			}
 		} else {
@@ -462,6 +507,9 @@ func (s *Service) DeleteComment(ctx context.Context, user auth.UserDTO, commentI
 		return err
 	}
 	s.InvalidateCourseCounts(courseID)
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "comments:"+courseID)
+	}
 	return nil
 }
 
@@ -572,5 +620,8 @@ func (s *Service) AdminModerateComments(ctx context.Context, ids []int64, action
 		return 0, err
 	}
 	s.InvalidateCourseCounts("")
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "comments:")
+	}
 	return updated, nil
 }

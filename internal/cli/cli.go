@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"sizheng/internal/auth"
+	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
 	"sizheng/internal/vault"
@@ -45,6 +46,8 @@ func Run(args []string) error {
 		return cmdUser(rest)
 	case "vault":
 		return cmdVault(rest)
+	case "db":
+		return cmdDB(rest)
 	case "backup":
 		return cmdBackup(rest)
 	case "status":
@@ -63,8 +66,52 @@ func defaultDBPath() string {
 	return filepath.Join("data", "sizheng.db")
 }
 
+func defaultMySQLDSN() string {
+	return strings.TrimSpace(os.Getenv("SIZHENG_MYSQL_DSN"))
+}
+
+func defaultRedisAddr() string {
+	return strings.TrimSpace(os.Getenv("SIZHENG_REDIS_ADDR"))
+}
+
+func defaultRedisPassword() string {
+	return os.Getenv("SIZHENG_REDIS_PASSWORD")
+}
+
+func defaultRedisDB() int {
+	return envIntAllowZero("SIZHENG_REDIS_DB", 0)
+}
+
+func defaultDBMaxOpen() int {
+	return envIntOrDefault("SIZHENG_DB_MAX_OPEN", 64)
+}
+
+func openCLIStore(dbPath, mysqlDSN string, maxOpen int) (*store.Store, error) {
+	return store.OpenConfig(store.Config{
+		SQLitePath:   dbPath,
+		MySQLDSN:     mysqlDSN,
+		MaxOpenConns: maxOpen,
+	})
+}
+
+func openOptionalCLICache() *cache.Cache {
+	addr := defaultRedisAddr()
+	if addr == "" {
+		return nil
+	}
+	c, err := cache.New(cache.RedisConfig{
+		Addr:     addr,
+		Password: defaultRedisPassword(),
+		DB:       defaultRedisDB(),
+	})
+	if err != nil {
+		return nil
+	}
+	return c
+}
+
 // loadInstalledConfigEnv loads unset SIZHENG_* defaults from standard installed config.env paths
-// so `sizheng user/vault/backup` invoked directly from any working directory targets the live install.
+// so `sizheng user/vault/backup/db` invoked directly from any working directory targets the live install.
 func loadInstalledConfigEnv() {
 	if os.Getenv("SIZHENG_DB") != "" && os.Getenv("SIZHENG_ADMIN_SOCK") != "" {
 		return
@@ -88,7 +135,12 @@ func loadInstalledConfigEnv() {
 				continue
 			}
 			k = strings.TrimSpace(k)
-			v = strings.Trim(strings.TrimSpace(v), `"'`)
+			v = strings.TrimSpace(v)
+			if len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'' {
+				v = strings.ReplaceAll(v[1:len(v)-1], `'\''`, `'`)
+			} else if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+				v = v[1 : len(v)-1]
+			}
 			if !strings.HasPrefix(k, "SIZHENG_") || v == "" {
 				continue
 			}
@@ -137,6 +189,15 @@ func envIntOrDefault(key string, def int) int {
 	return def
 }
 
+func envIntAllowZero(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return def
+}
+
 // reorderFlags allows flags to appear after positional arguments (e.g. `sizheng user create alice --admin`).
 func reorderFlags(args []string, boolFlags map[string]bool) []string {
 	flags := make([]string, 0, len(args))
@@ -165,7 +226,12 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	host := fs.String("host", envOrDefault("SIZHENG_HOST", "0.0.0.0"), "listen host")
 	port := fs.Int("port", envIntOrDefault("SIZHENG_PORT", 17890), "listen port")
-	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+	dbPath := fs.String("db", defaultDBPath(), "SQLite database path (used when --mysql-dsn is empty)")
+	mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL 5.7/8.0 DSN (auto-selects MySQL when set)")
+	dbMaxOpen := fs.Int("db-max-open", defaultDBMaxOpen(), "MySQL max open connections")
+	redisAddr := fs.String("redis-addr", defaultRedisAddr(), "Redis address (e.g. 127.0.0.1:6379)")
+	redisPassword := fs.String("redis-password", defaultRedisPassword(), "Redis password")
+	redisDB := fs.Int("redis-db", defaultRedisDB(), "Redis DB index")
 	dataDir := fs.String("data-dir", defaultDataDir(), "built course bundles directory")
 	webDir := fs.String("web-dir", defaultWebDir(), "built frontend dist directory")
 	adminSock := fs.String("admin-sock", defaultAdminSock(), "local admin control socket path")
@@ -180,6 +246,11 @@ func cmdServe(args []string) error {
 		Host:           *host,
 		Port:           *port,
 		DBPath:         *dbPath,
+		MySQLDSN:       *mysqlDSN,
+		DBMaxOpen:      *dbMaxOpen,
+		RedisAddr:      *redisAddr,
+		RedisPassword:  *redisPassword,
+		RedisDB:        *redisDB,
 		DataDir:        *dataDir,
 		WebDir:         *webDir,
 		AdminSock:      *adminSock,
@@ -206,6 +277,80 @@ func splitCSV(s string) []string {
 	return out
 }
 
+func cmdDB(args []string) error {
+	if len(args) == 0 {
+		return errors.New("用法: sizheng db <check|migrate-to-mysql> [options]")
+	}
+	sub := strings.ToLower(args[0])
+	rest := args[1:]
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	switch sub {
+	case "check":
+		fs := flag.NewFlagSet("db check", flag.ContinueOnError)
+		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
+		dbMaxOpen := fs.Int("db-max-open", defaultDBMaxOpen(), "MySQL max open conns")
+		redisAddr := fs.String("redis-addr", defaultRedisAddr(), "Redis address")
+		redisPassword := fs.String("redis-password", defaultRedisPassword(), "Redis password")
+		redisDB := fs.Int("redis-db", defaultRedisDB(), "Redis DB index")
+		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
+			return err
+		}
+
+		t0 := time.Now()
+		st, err := openCLIStore(*dbPath, *mysqlDSN, *dbMaxOpen)
+		if err != nil {
+			return fmt.Errorf("数据库连接失败: %w", err)
+		}
+		defer st.Close()
+		pingStart := time.Now()
+		if err := st.Ping(ctx); err != nil {
+			return fmt.Errorf("数据库 Ping 失败: %w", err)
+		}
+		dbPingMs := float64(time.Since(pingStart).Microseconds()) / 1000.0
+		fmt.Printf("[OK] Database: driver=%s target=%s schema=v%d ping=%.2fms (init=%.1fms)\n",
+			st.Driver(), st.MaskedTarget(), store.SchemaVersion, dbPingMs, float64(time.Since(t0).Milliseconds()))
+
+		if strings.TrimSpace(*redisAddr) != "" {
+			rStart := time.Now()
+			c, err := cache.New(cache.RedisConfig{
+				Addr:     *redisAddr,
+				Password: *redisPassword,
+				DB:       *redisDB,
+			})
+			if err != nil {
+				return fmt.Errorf("Redis 连接失败: %w", err)
+			}
+			defer c.Close()
+			if err := c.Ping(ctx); err != nil {
+				return fmt.Errorf("Redis Ping 失败: %w", err)
+			}
+			fmt.Printf("[OK] Redis:    addr=%s db=%d ping=%.2fms\n",
+				*redisAddr, *redisDB, float64(time.Since(rStart).Microseconds())/1000.0)
+		} else {
+			fmt.Println("[OK] Cache:    in-memory mode (Redis not configured)")
+		}
+		return nil
+
+	case "migrate-to-mysql":
+		fs := flag.NewFlagSet("db migrate-to-mysql", flag.ContinueOnError)
+		sqliteSrc := fs.String("sqlite", defaultDBPath(), "source SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "target MySQL DSN")
+		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*sqliteSrc) == "" || strings.TrimSpace(*mysqlDSN) == "" {
+			return errors.New("用法: sizheng db migrate-to-mysql --sqlite <src.db> --mysql-dsn <user:pass@tcp(host:3306)/sizheng>")
+		}
+		return MigrateSQLiteToMySQL(ctx, *sqliteSrc, *mysqlDSN, os.Stdout)
+
+	default:
+		return fmt.Errorf("未知 db 子命令 %q（支持 check|migrate-to-mysql）", sub)
+	}
+}
+
 func cmdUser(args []string) error {
 	if len(args) == 0 {
 		return errors.New("用法: sizheng user <create|list|role|passwd|ban|unban> [args...]")
@@ -223,6 +368,7 @@ func cmdUser(args []string) error {
 		displayName := fs.String("display-name", "", "display name")
 		email := fs.String("email", "", "optional email")
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, map[string]bool{"admin": true})); err != nil {
 			return err
@@ -247,12 +393,16 @@ func cmdUser(args []string) error {
 				targetRole = "user"
 			}
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		svc := auth.NewService(st, httpx.DefaultIPExtractor())
+		if c := openOptionalCLICache(); c != nil {
+			defer c.Close()
+			svc.SetCache(c)
+		}
 		u, err := svc.CreateUserCLI(ctx, username, pw, *displayName, *email, targetRole)
 		if err != nil {
 			return err
@@ -265,10 +415,11 @@ func cmdUser(args []string) error {
 		fs := flag.NewFlagSet("user list", flag.ContinueOnError)
 		role := fs.String("role", "", "filter by role (admin|user)")
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
@@ -288,6 +439,7 @@ func cmdUser(args []string) error {
 	case "role":
 		fs := flag.NewFlagSet("user role", flag.ContinueOnError)
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
@@ -296,16 +448,21 @@ func cmdUser(args []string) error {
 			return errors.New("用法: sizheng user role <username> <admin|user>")
 		}
 		username, role := fs.Arg(0), strings.ToLower(fs.Arg(1))
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		svc := auth.NewService(st, httpx.DefaultIPExtractor())
-		if _, err := svc.SetRoleCLI(ctx, username, role); err != nil {
+		if c := openOptionalCLICache(); c != nil {
+			defer c.Close()
+			svc.SetCache(c)
+		}
+		uid, err := svc.SetRoleCLI(ctx, username, role)
+		if err != nil {
 			return err
 		}
-		_ = NotifyControl(*adminSock, "/reload/auth")
+		_ = NotifyControl(*adminSock, fmt.Sprintf("/reload/auth?uid=%d", uid))
 		fmt.Printf("已更新用户 %s 角色为 %s（已通知运行中服务刷新会话缓存）\n", username, role)
 		return nil
 
@@ -313,6 +470,7 @@ func cmdUser(args []string) error {
 		fs := flag.NewFlagSet("user passwd", flag.ContinueOnError)
 		password := fs.String("password", "", "new password")
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
@@ -329,22 +487,28 @@ func cmdUser(args []string) error {
 				return err
 			}
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		svc := auth.NewService(st, httpx.DefaultIPExtractor())
-		if _, err := svc.SetPasswordCLI(ctx, username, pw); err != nil {
+		if c := openOptionalCLICache(); c != nil {
+			defer c.Close()
+			svc.SetCache(c)
+		}
+		uid, err := svc.SetPasswordCLI(ctx, username, pw)
+		if err != nil {
 			return err
 		}
-		_ = NotifyControl(*adminSock, "/reload/auth")
+		_ = NotifyControl(*adminSock, fmt.Sprintf("/reload/auth?uid=%d", uid))
 		fmt.Printf("已重置用户 %s 密码并吊销全部在线会话\n", username)
 		return nil
 
 	case "ban", "unban":
 		fs := flag.NewFlagSet("user "+sub, flag.ContinueOnError)
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
@@ -354,16 +518,21 @@ func cmdUser(args []string) error {
 		}
 		username := fs.Arg(0)
 		banned := sub == "ban"
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
 		svc := auth.NewService(st, httpx.DefaultIPExtractor())
-		if _, err := svc.SetBannedByUsernameCLI(ctx, username, banned); err != nil {
+		if c := openOptionalCLICache(); c != nil {
+			defer c.Close()
+			svc.SetCache(c)
+		}
+		uid, err := svc.SetBannedByUsernameCLI(ctx, username, banned)
+		if err != nil {
 			return err
 		}
-		_ = NotifyControl(*adminSock, "/reload/auth")
+		_ = NotifyControl(*adminSock, fmt.Sprintf("/reload/auth?uid=%d", uid))
 		if banned {
 			fmt.Printf("已封禁用户 %s 并瞬时吊销在线会话\n", username)
 		} else {
@@ -392,6 +561,7 @@ func cmdVault(args []string) error {
 		maxUses := fs.Int("max-uses", 0, "max activations (0 = unlimited)")
 		expires := fs.String("expires", "", "expiry date (YYYY-MM-DD or RFC3339)")
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
@@ -408,7 +578,7 @@ func cmdVault(args []string) error {
 			}
 			expPtr = &ts
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
@@ -428,10 +598,11 @@ func cmdVault(args []string) error {
 	case "list":
 		fs := flag.NewFlagSet("vault list", flag.ContinueOnError)
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
@@ -462,6 +633,7 @@ func cmdVault(args []string) error {
 	case "revoke":
 		fs := flag.NewFlagSet("vault revoke", flag.ContinueOnError)
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
@@ -473,7 +645,7 @@ func cmdVault(args []string) error {
 		if err != nil || id <= 0 {
 			return errors.New("无效的口令 ID")
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
@@ -492,6 +664,7 @@ func cmdVault(args []string) error {
 	case "import-deks":
 		fs := flag.NewFlagSet("vault import-deks", flag.ContinueOnError)
 		dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
+		mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
 		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
 		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
 			return err
@@ -503,7 +676,7 @@ func cmdVault(args []string) error {
 		if info, err := os.Stat(dekPath); err != nil || info.IsDir() {
 			return fmt.Errorf("DEK 密钥文件不存在或无法读取: %s", dekPath)
 		}
-		st, err := store.Open(*dbPath)
+		st, err := openCLIStore(*dbPath, *mysqlDSN, 4)
 		if err != nil {
 			return err
 		}
@@ -512,11 +685,15 @@ func cmdVault(args []string) error {
 		if err != nil {
 			return err
 		}
+		if c := openOptionalCLICache(); c != nil {
+			defer c.Close()
+			svc.SetCache(c)
+		}
 		if err := svc.SyncDEKsFromFile(ctx, dekPath); err != nil {
 			return err
 		}
 		_ = NotifyControl(*adminSock, "/reload/vault")
-		fmt.Printf("已成功导入冲刺资料 DEK 密钥至数据库 (%s)，并通知运行中服务热加载\n", *dbPath)
+		fmt.Printf("已成功导入冲刺资料 DEK 密钥至数据库 (%s)，并通知运行中服务热加载\n", st.MaskedTarget())
 		return nil
 
 	default:
@@ -538,21 +715,23 @@ func parseExpiry(raw string) (int64, error) {
 func cmdBackup(args []string) error {
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDBPath(), "SQLite database path")
-	if err := fs.Parse(reorderFlags(args, nil)); err != nil {
+	mysqlDSN := fs.String("mysql-dsn", defaultMySQLDSN(), "MySQL DSN")
+	forceLarge := fs.Bool("force", false, "allow VACUUM INTO on SQLite DB > 2 GiB")
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"force": true})); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
 		return errors.New("用法: sizheng backup <dest-path.db> [--db <src-db>]")
 	}
 	dst := fs.Arg(0)
-	st, err := store.Open(*dbPath)
+	st, err := openCLIStore(*dbPath, *mysqlDSN, 2)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := st.BackupTo(ctx, dst); err != nil {
+	if err := st.BackupToForce(ctx, dst, *forceLarge); err != nil {
 		return err
 	}
 	fmt.Printf("已通过 VACUUM INTO 创建在线热备份: %s\n", dst)
@@ -560,7 +739,6 @@ func cmdBackup(args []string) error {
 }
 
 func cmdStatus(args []string) error {
-	// If Linux ops wrapper exists, delegate for full systemd + install status.
 	if opsPath := findOpsScript(); opsPath != "" {
 		return runOpsScript(opsPath, append([]string{"status"}, args...))
 	}
@@ -631,7 +809,9 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, `布谷思政通 (sizheng %s) 统一服务与管理 CLI
 
 用法:
-  sizheng serve [options]                              启动 HTTP/1.1+HTTP/2 一体化服务
+  sizheng serve [options]                              启动 HTTP/1.1+HTTP/2 一体化服务 (默认 SQLite WAL，配置 --mysql-dsn/--redis-addr 自动切换生产引擎)
+  sizheng db check [options]                           检测 SQLite/MySQL 与 Redis 连通性及延迟
+  sizheng db migrate-to-mysql --sqlite P --mysql-dsn D 一键将 SQLite 数据无损迁移至 MySQL 5.7/8.0 (自动 Zstd 压缩)
   sizheng user create <user> [--password P] [--admin]  创建用户或管理员账号 (CLI 独占提权)
   sizheng user list [--role admin|user]                列出用户
   sizheng user role <user> <admin|user>                赋予或撤销管理员角色 (CLI 独占)

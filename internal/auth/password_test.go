@@ -1,26 +1,121 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHashAndVerifyPassword(t *testing.T) {
-	hash, err := hashPasswordWithParams("Str0ngP@ssword!", 16*1024, 1, 1, 32)
+	// Default OWASP 2024 19 MiB hash
+	h19, err := HashPassword("Str0ngP@ssword!")
 	if err != nil {
-		t.Fatalf("hash failed: %v", err)
+		t.Fatalf("hash 19 MiB failed: %v", err)
 	}
-	if !strings.HasPrefix(hash, "$argon2id$v=19$") {
-		t.Fatalf("unexpected PHC format: %s", hash)
+	if !strings.HasPrefix(h19, "$argon2id$v=19$m=19456,t=2,p=1$") {
+		t.Fatalf("unexpected OWASP 19 MiB PHC format: %s", h19)
 	}
-	if !VerifyPassword("Str0ngP@ssword!", hash) {
-		t.Fatal("expected valid password to verify")
+	if !VerifyPassword("Str0ngP@ssword!", h19) {
+		t.Fatal("expected valid 19 MiB password to verify")
 	}
-	if VerifyPassword("wrong-password", hash) {
+
+	// Legacy v1.0.0 64 MiB hash remains 100% compatible
+	h64, err := hashPasswordWithParams("LegacyP@ss64!", 64*1024, 2, 2, 32)
+	if err != nil {
+		t.Fatalf("hash 64 MiB failed: %v", err)
+	}
+	if !strings.HasPrefix(h64, "$argon2id$v=19$m=65536,t=2,p=2$") {
+		t.Fatalf("unexpected 64 MiB PHC format: %s", h64)
+	}
+	if !VerifyPassword("LegacyP@ss64!", h64) {
+		t.Fatal("expected legacy 64 MiB password hash to verify")
+	}
+	if VerifyPassword("wrong-password", h64) {
 		t.Fatal("expected wrong password to fail verification")
 	}
 	if VerifyPassword("Str0ngP@ssword!", "invalid-hash") {
 		t.Fatal("expected malformed hash to fail verification")
+	}
+}
+
+func TestArgon2AntiOOMSemaphoreAndTimeout(t *testing.T) {
+	// Temporarily tighten semaphore to 2 slots so 50 concurrent goroutines saturate it deterministically.
+	argonSemMu.Lock()
+	origSem := argonSem
+	origWait := argonWaitLimit
+	argonSem = make(chan struct{}, 2)
+	argonWaitLimit = 5 * time.Second
+	argonSemMu.Unlock()
+	defer func() {
+		argonSemMu.Lock()
+		argonSem = origSem
+		argonWaitLimit = origWait
+		argonSemMu.Unlock()
+	}()
+
+	hash, err := hashPasswordWithParams("BurstPass123", 8*1024, 1, 1, 32)
+	if err != nil {
+		t.Fatalf("hash failed: %v", err)
+	}
+
+	var maxObserved atomic.Int32
+	var wg sync.WaitGroup
+	const workers = 50
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Sample active count during execution
+			done := make(chan struct{})
+			go func() {
+				for {
+					select {
+					case <-done:
+						return
+					default:
+						cur := ActiveArgonCount()
+						for {
+							prev := maxObserved.Load()
+							if cur <= prev || maxObserved.CompareAndSwap(prev, cur) {
+								break
+							}
+						}
+					}
+				}
+			}()
+			ok, err := VerifyPasswordContext(context.Background(), "BurstPass123", hash)
+			close(done)
+			if err != nil || !ok {
+				t.Errorf("verify failed: ok=%v err=%v", ok, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if maxObserved.Load() > 2 {
+		t.Fatalf("argon2 concurrency exceeded semaphore limit 2: max=%d", maxObserved.Load())
+	}
+
+	// Verify timeout returns ErrAuthBusy when all slots are held
+	rel1, err := acquireArgonSlot(context.Background())
+	if err != nil {
+		t.Fatalf("acquire 1: %v", err)
+	}
+	defer rel1()
+	rel2, err := acquireArgonSlot(context.Background())
+	if err != nil {
+		t.Fatalf("acquire 2: %v", err)
+	}
+	defer rel2()
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	_, err = VerifyPasswordContext(shortCtx, "BurstPass123", hash)
+	if !errors.Is(err, ErrAuthBusy) {
+		t.Fatalf("expected ErrAuthBusy when semaphore saturated, got %v", err)
 	}
 }
 

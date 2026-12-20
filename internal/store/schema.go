@@ -1,7 +1,7 @@
 package store
 
 // SchemaVersion is the latest database schema migration version.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 type migration struct {
 	version int
@@ -207,10 +207,26 @@ CREATE TABLE IF NOT EXISTS telemetry_rejection_stats (
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
-	key TEXT PRIMARY KEY,
+	` + "`key`" + ` TEXT PRIMARY KEY,
 	value TEXT NOT NULL,
 	updated_at_ms INTEGER NOT NULL
 );
+`,
+	},
+	{
+		version: 2,
+		name:    "user_course_snapshots_zstd",
+		sql: `
+CREATE TABLE IF NOT EXISTS user_course_snapshots (
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	course_id TEXT NOT NULL,
+	records_zstd BLOB NOT NULL,
+	record_count INTEGER NOT NULL DEFAULT 0,
+	sync_seq INTEGER NOT NULL DEFAULT 0,
+	updated_at_ms INTEGER NOT NULL,
+	PRIMARY KEY (user_id, course_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ucs_user_seq ON user_course_snapshots(user_id, sync_seq);
 `,
 	},
 }

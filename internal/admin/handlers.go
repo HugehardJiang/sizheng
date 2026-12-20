@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"sizheng/internal/auth"
+	"sizheng/internal/cache"
 	"sizheng/internal/community"
 	"sizheng/internal/errata"
 	"sizheng/internal/httpx"
@@ -20,10 +21,16 @@ import (
 // SECURITY INVARIANT: ZERO endpoints exist here to create an admin or promote any user's role.
 type Handler struct {
 	store     *store.Store
+	distCache *cache.Cache
 	auth      *auth.Service
 	community *community.Service
 	errata    *errata.Service
 	vault     *vault.Service
+}
+
+// SetCache attaches an optional distributed Cache for multi-node settings invalidation broadcasts.
+func (h *Handler) SetCache(c *cache.Cache) {
+	h.distCache = c
 }
 
 // NewHandler constructs the admin HTTP handler.
@@ -402,6 +409,9 @@ func (h *Handler) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "保存习概旧站地址失败")
 			return
 		}
+	}
+	if h.distCache != nil {
+		_ = h.distCache.PublishEvent(ctx, "settings:reload")
 	}
 	h.handleGetSettings(w, r)
 }

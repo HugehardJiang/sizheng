@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sizheng/internal/auth"
+	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
 )
@@ -19,7 +20,16 @@ type Handler struct {
 	Migrator  *LegacyMigrator
 	Auth      *auth.Service
 	IP        *httpx.IPExtractor
+	distCache *cache.Cache
 	migrateRL *httpx.SlidingWindowLimiter
+}
+
+// SetCache attaches an optional distributed Redis/Memory cache to ephemeral sync and migration rate limits.
+func (h *Handler) SetCache(c *cache.Cache) {
+	h.distCache = c
+	if h.Ephemeral != nil {
+		h.Ephemeral.SetCache(c)
+	}
 }
 
 // NewHandler creates the combined sync & migration HTTP handler set.
@@ -68,7 +78,7 @@ func (h *Handler) handleEphemeralUpload(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "进度文件体积超过 512 KiB 限制")
 		return
 	}
-	res, eErr := h.Ephemeral.Upload(raw, h.IP.ClientIP(r))
+	res, eErr := h.Ephemeral.UploadContext(r.Context(), raw, h.IP.ClientIP(r))
 	if eErr != nil {
 		writeEphemeralErr(w, eErr)
 		return
@@ -93,7 +103,7 @@ func (h *Handler) handleEphemeralDownload(w http.ResponseWriter, r *http.Request
 		httpx.WriteDecodeError(w, err)
 		return
 	}
-	payload, eErr := h.Ephemeral.Download(req.Code, h.IP.ClientIP(r))
+	payload, eErr := h.Ephemeral.DownloadContext(r.Context(), req.Code, h.IP.ClientIP(r))
 	if eErr != nil {
 		writeEphemeralErr(w, eErr)
 		return
@@ -117,10 +127,23 @@ func writeEphemeralErr(w http.ResponseWriter, eErr *EphemeralError) {
 	httpx.WriteJSON(w, eErr.Status, body)
 }
 
+func (h *Handler) allowMigrateRate(r *http.Request, key string) (bool, int) {
+	if h.distCache != nil {
+		return h.distCache.AllowRateLimit(r.Context(), "migrate", key, 10, time.Minute)
+	}
+	if ok, _, retry := h.migrateRL.Allow(key); !ok {
+		sec := int(retry.Seconds()) + 1
+		if sec < 1 {
+			sec = 1
+		}
+		return false, sec
+	}
+	return true, 0
+}
+
 func (h *Handler) handleMigrateLegacyCode(w http.ResponseWriter, r *http.Request) {
 	ip := h.IP.ClientIP(r)
-	if ok, _, retry := h.migrateRL.Allow("code:" + ip); !ok {
-		sec := int(retry.Seconds()) + 1
+	if ok, sec := h.allowMigrateRate(r, "code:"+ip); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(sec))
 		httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]any{
 			"ok": false, "error": "rate_limited", "message": "迁移请求过于频繁，请稍后再试", "retryAfterSec": sec,
@@ -149,8 +172,7 @@ func (h *Handler) handleMigrateLegacyCode(w http.ResponseWriter, r *http.Request
 
 func (h *Handler) handleMigrateLegacyJSON(w http.ResponseWriter, r *http.Request) {
 	ip := h.IP.ClientIP(r)
-	if ok, _, retry := h.migrateRL.Allow("json:" + ip); !ok {
-		sec := int(retry.Seconds()) + 1
+	if ok, sec := h.allowMigrateRate(r, "json:"+ip); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(sec))
 		httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]any{
 			"ok": false, "error": "rate_limited", "message": "导入过于频繁，请稍后再试", "retryAfterSec": sec,

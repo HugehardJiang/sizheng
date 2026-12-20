@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"sizheng/internal/admin"
 	"sizheng/internal/assets"
 	"sizheng/internal/auth"
+	"sizheng/internal/cache"
 	"sizheng/internal/community"
 	"sizheng/internal/errata"
 	"sizheng/internal/httpx"
@@ -29,13 +31,18 @@ import (
 )
 
 // Version is overridden at link time via -ldflags "-X sizheng/internal/cli.Version=...".
-var Version = "v1.0.0-dev"
+var Version = "v1.1.0-dev"
 
 // ServerConfig configures `sizheng serve`.
 type ServerConfig struct {
 	Host           string
 	Port           int
 	DBPath         string
+	MySQLDSN       string
+	DBMaxOpen      int
+	RedisAddr      string
+	RedisPassword  string
+	RedisDB        int
 	DataDir        string
 	WebDir         string
 	AdminSock      string
@@ -49,6 +56,7 @@ type ServerConfig struct {
 type AppServer struct {
 	Cfg       ServerConfig
 	Store     *store.Store
+	Cache     *cache.Cache
 	Assets    *assets.Store
 	Auth      *auth.Service
 	Sync      *syncsvc.Handler
@@ -62,19 +70,36 @@ type AppServer struct {
 	baseManifest  map[string]any
 	control       *controlServer
 	sweeperCancel context.CancelFunc
+	pubsubCancel  context.CancelFunc
 }
 
-// NewAppServer wires SQLite, RAM assets, telemetry, auth, sync, vault, community, errata, and admin routes.
+// NewAppServer wires SQLite/MySQL, optional Redis Cache + Pub/Sub, RAM assets, telemetry,
+// auth, Zstd snapshot sync, vault, community, errata, and admin routes.
 func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
-	st, err := store.Open(cfg.DBPath)
+	st, err := store.OpenConfig(store.Config{
+		SQLitePath:   cfg.DBPath,
+		MySQLDSN:     cfg.MySQLDSN,
+		MaxOpenConns: cfg.DBMaxOpen,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open store: %w", err)
+	}
+
+	distCache, err := cache.New(cache.RedisConfig{
+		Addr:     cfg.RedisAddr,
+		Password: cfg.RedisPassword,
+		DB:       cfg.RedisDB,
+	})
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("init cache: %w", err)
 	}
 
 	var ipEx *httpx.IPExtractor
 	if len(cfg.TrustedProxies) > 0 {
 		ipEx, err = httpx.NewIPExtractor(cfg.TrustedProxies)
 		if err != nil {
+			_ = distCache.Close()
 			_ = st.Close()
 			return nil, fmt.Errorf("parse trusted proxies: %w", err)
 		}
@@ -123,9 +148,12 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 
 	vaultSvc, err := vault.NewService(ctx, st, cfg.VaultSecret)
 	if err != nil {
+		_ = distCache.Close()
 		_ = st.Close()
 		return nil, fmt.Errorf("init vault: %w", err)
 	}
+	vaultSvc.SetCache(distCache)
+
 	// Load vault_deks.json from <data-dir> and/or persistent <dir-of-db> (if present; missing files are ignored).
 	dekCandidates := make([]string, 0, 2)
 	if cfg.DataDir != "" {
@@ -158,22 +186,34 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 	}
 
 	authSvc := auth.NewService(st, ipEx)
+	authSvc.SetCache(distCache)
+
 	ephCfg := syncsvc.DefaultEphemeralConfig(cfg.SyncSalt)
 	syncHandler := syncsvc.NewHandler(st, authSvc, ipEx, ephCfg)
+	syncHandler.SetCache(distCache)
+
 	commSvc := community.NewService(st, community.NewDefaultFilter())
+	commSvc.SetCache(distCache)
+	commSvc.SetAnswerChecker(syncHandler.Delta)
+
 	errataSvc, err := errata.NewService(ctx, st, initialCourses)
 	if err != nil {
 		if telEngine != nil {
 			_ = telEngine.Stop(ctx)
 		}
+		_ = distCache.Close()
 		_ = st.Close()
 		return nil, fmt.Errorf("init errata: %w", err)
 	}
+	errataSvc.SetCache(distCache)
+
 	adminHandler := admin.NewHandler(st, authSvc, commSvc, errataSvc, vaultSvc)
+	adminHandler.SetCache(distCache)
 
 	app := &AppServer{
 		Cfg:          cfg,
 		Store:        st,
+		Cache:        distCache,
 		Assets:       assetStore,
 		Auth:         authSvc,
 		Sync:         syncHandler,
@@ -217,7 +257,7 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 		}),
 	)
 
-	// Background sweeper for expired ephemeral 6-digit sync slots.
+	// Background sweeper for expired ephemeral 6-digit sync slots (in-memory mode).
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
 	app.sweeperCancel = sweepCancel
 	go func() {
@@ -233,11 +273,26 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 		}
 	}()
 
+	// Multi-node Redis Pub/Sub subscriber for instant <1ms cross-instance invalidation.
+	if distCache.Enabled() {
+		psCtx, psCancel := context.WithCancel(context.Background())
+		app.pubsubCancel = psCancel
+		if err := distCache.Subscribe(psCtx, func(_, payload string) {
+			app.handlePubSubEvent(payload)
+		}); err != nil {
+			log.Printf("[WARN] redis pubsub subscribe failed: %v", err)
+		}
+	}
+
 	// Local admin control socket / loopback control endpoint for zero-downtime CLI cache refreshes.
 	if cfg.AdminSock != "" {
 		cs, err := startControlServer(cfg.AdminSock, ControlHooks{
-			ReloadAuth: func() {
-				authSvc.InvalidateAllCache()
+			ReloadAuth: func(uid int64) {
+				if uid > 0 {
+					authSvc.InvalidateUserCache(uid)
+				} else {
+					authSvc.InvalidateAllCache()
+				}
 			},
 			ReloadVault: func(c context.Context) error {
 				return vaultSvc.ReloadKeys(c)
@@ -256,8 +311,40 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 	return app, nil
 }
 
-// Close gracefully stops background workers, flushes telemetry, closes admin socket and SQLite pools.
+func (a *AppServer) handlePubSubEvent(payload string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	switch {
+	case strings.HasPrefix(payload, "patches:"):
+		course := strings.TrimPrefix(payload, "patches:")
+		if course == "" {
+			_ = a.Errata.RefreshAll(ctx)
+		} else {
+			_ = a.Errata.RefreshCourse(ctx, course)
+		}
+	case payload == "vault:reload":
+		_ = a.Vault.ReloadKeys(ctx)
+	case strings.HasPrefix(payload, "comments:"):
+		course := strings.TrimPrefix(payload, "comments:")
+		a.Community.InvalidateCourseCounts(course)
+	case strings.HasPrefix(payload, "session:revoke:"):
+		if uid, err := strconv.ParseInt(strings.TrimPrefix(payload, "session:revoke:"), 10, 64); err == nil && uid > 0 {
+			a.Auth.InvalidateUserCache(uid)
+		}
+	case strings.HasPrefix(payload, "session:revoke_token:"):
+		tok := strings.TrimPrefix(payload, "session:revoke_token:")
+		if tok != "" {
+			a.Auth.InvalidateTokenCache(tok)
+		}
+	}
+}
+
+// Close gracefully stops background workers, flushes telemetry, closes admin socket, cache, and DB pools.
 func (a *AppServer) Close(ctx context.Context) error {
+	if a.pubsubCancel != nil {
+		a.pubsubCancel()
+	}
 	if a.sweeperCancel != nil {
 		a.sweeperCancel()
 	}
@@ -266,6 +353,9 @@ func (a *AppServer) Close(ctx context.Context) error {
 	}
 	if a.Telemetry != nil {
 		_ = a.Telemetry.Stop(ctx)
+	}
+	if a.Cache != nil {
+		_ = a.Cache.Close()
 	}
 	if a.Store != nil {
 		return a.Store.Close()
@@ -277,22 +367,35 @@ func (a *AppServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := a.Store.Ping(r.Context()); err != nil {
 		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"status":  "degraded",
-			"version": Version,
-			"error":   err.Error(),
+			"status":       "degraded",
+			"version":      Version,
+			"dbDriver":     a.Store.Driver(),
+			"redisEnabled": a.Cache != nil && a.Cache.Enabled(),
+			"storageMode":  "zstd-snapshot",
+			"error":        err.Error(),
 		})
 		return
 	}
+	redisOK := true
+	if a.Cache != nil && a.Cache.Enabled() {
+		if err := a.Cache.Ping(r.Context()); err != nil {
+			redisOK = false
+		}
+	}
 	assetCount, rawB, brB, _ := a.Assets.Stats()
 	httpx.WriteOK(w, map[string]any{
-		"status":      "ok",
-		"version":     Version,
-		"db":          "ok",
-		"telemetry":   a.Telemetry != nil,
-		"assets":      assetCount,
-		"assetsRawB":  rawB,
-		"assetsBrB":   brB,
-		"uptimeSec":   int64(time.Since(a.startedAt).Seconds()),
+		"status":       "ok",
+		"version":      Version,
+		"db":           "ok",
+		"dbDriver":     a.Store.Driver(),
+		"redisEnabled": a.Cache != nil && a.Cache.Enabled(),
+		"redisOk":      redisOK,
+		"storageMode":  "zstd-snapshot",
+		"telemetry":    a.Telemetry != nil,
+		"assets":       assetCount,
+		"assetsRawB":   rawB,
+		"assetsBrB":    brB,
+		"uptimeSec":    int64(time.Since(a.startedAt).Seconds()),
 	})
 }
 
@@ -306,7 +409,6 @@ func (a *AppServer) handleManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Shallow copy base manifest and overlay live patchesVersion per course.
 	out := make(map[string]any, len(a.baseManifest))
 	for k, v := range a.baseManifest {
 		out[k] = v
@@ -325,7 +427,6 @@ func (a *AppServer) handleManifest(w http.ResponseWriter, r *http.Request) {
 			if cid, ok := cp["id"].(string); ok && cid != "" {
 				cp["patchesVersion"] = a.Errata.CoursePatchVersion(cid)
 			}
-			// Keep bundlePath/vaultPath aliases alongside bundleUrl/vaultUrl for full compatibility.
 			if u, ok := cp["bundleUrl"].(string); ok && u != "" {
 				cp["bundlePath"] = u
 			}
@@ -384,8 +485,8 @@ func runServe(cfg ServerConfig) error {
 	}
 
 	cnt, rawB, brB, _ := app.Assets.Stats()
-	log.Printf("[INFO] sizheng %s listening on http://%s (db=%s, assets=%d, raw=%.1fKiB, br=%.1fKiB)",
-		Version, addr, cfg.DBPath, cnt, float64(rawB)/1024, float64(brB)/1024)
+	log.Printf("[INFO] sizheng %s listening on http://%s (db=%s [%s], redis=%v, storage=zstd-snapshot, assets=%d, raw=%.1fKiB, br=%.1fKiB)",
+		Version, addr, app.Store.Driver(), app.Store.MaskedTarget(), app.Cache.Enabled(), cnt, float64(rawB)/1024, float64(brB)/1024)
 
 	errCh := make(chan error, 1)
 	go func() {

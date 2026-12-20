@@ -20,6 +20,11 @@ CLI_DIR=""
 CLI_MIRROR=""
 CLI_LOCAL_BIN=""
 CLI_LOCAL_TARBALL=""
+CLI_MYSQL_DSN=""
+CLI_REDIS_ADDR=""
+CLI_REDIS_PASSWORD=""
+CLI_REDIS_DB=""
+CLI_DB_MAX_OPEN=""
 FORCE=0
 ASSUME_YES=0
 PURGE_DATA=0
@@ -81,6 +86,11 @@ usage() {
   --mirror <PREFIX>   GitHub 加速镜像前缀 (如 https://gh-proxy.com/, 环境变量: GH_PROXY)
   --local-tarball <P> 使用本地离线发布包 .tar.gz 安装/更新
   --local-bin <P>     直接使用本地编译好的 sizheng 二进制安装/更新
+  --mysql-dsn <DSN>   启用 MySQL 5.7/8.0 引擎 (例: user:pass@tcp(127.0.0.1:3306)/sizheng)
+  --redis-addr <ADDR> 启用 Redis 分布式会话/限流/同步引擎 (例: 127.0.0.1:6379)
+  --redis-password <P> Redis 访问密码 (存入 0600 config.env)
+  --redis-db <N>      Redis 数据库编号 (默认: 0)
+  --db-max-open <N>   MySQL 最大连接池数 (默认: 64)
   --purge-data        仅用于 uninstall: 彻底删除数据库与备份文件
   --force             强制覆盖安装
   -y, --yes           跳过交互确认
@@ -204,6 +214,31 @@ parse_args() {
         CLI_LOCAL_BIN="$2"
         shift 2
         ;;
+      --mysql-dsn)
+        (($# >= 2)) || die "--mysql-dsn 需要参数"
+        CLI_MYSQL_DSN="$2"
+        shift 2
+        ;;
+      --redis-addr)
+        (($# >= 2)) || die "--redis-addr 需要参数"
+        CLI_REDIS_ADDR="$2"
+        shift 2
+        ;;
+      --redis-password)
+        (($# >= 2)) || die "--redis-password 需要参数"
+        CLI_REDIS_PASSWORD="$2"
+        shift 2
+        ;;
+      --redis-db)
+        (($# >= 2)) || die "--redis-db 需要参数"
+        CLI_REDIS_DB="$2"
+        shift 2
+        ;;
+      --db-max-open)
+        (($# >= 2)) || die "--db-max-open 需要参数"
+        CLI_DB_MAX_OPEN="$2"
+        shift 2
+        ;;
       --purge-data)
         PURGE_DATA=1
         shift
@@ -279,26 +314,46 @@ detect_layout() {
   LOG_FILE="${INSTALL_DIR}/logs/${APP_NAME}.log"
 }
 
+sh_quote() {
+  local v="${1:-}"
+  v="${v//\'/\'\\\'\'}"
+  printf "'%s'" "$v"
+}
+
 load_config() {
   CFG_PORT=""
   CFG_HOST=""
   CFG_REPO=""
   CFG_GH_PROXY=""
+  CFG_MYSQL_DSN=""
+  CFG_REDIS_ADDR=""
+  CFG_REDIS_PASSWORD=""
+  CFG_REDIS_DB=""
+  CFG_DB_MAX_OPEN=""
 
   if [[ -f "$CONFIG_FILE" ]]; then
     while IFS='=' read -r key val; do
       key="${key#"${key%%[![:space:]]*}"}"
       [[ -z "$key" || "$key" == \#* ]] && continue
       val="${val%$'\r'}"
-      val="${val#\"}"
-      val="${val%\"}"
-      val="${val#\'}"
-      val="${val%\'}"
+      if [[ "$val" == \'*\' && ${#val} -ge 2 ]]; then
+        val="${val#\'}"
+        val="${val%\'}"
+        val="${val//\'\\\'\'/\'}"
+      elif [[ "$val" == \"*\" && ${#val} -ge 2 ]]; then
+        val="${val#\"}"
+        val="${val%\"}"
+      fi
       case "$key" in
         PORT) CFG_PORT="$val" ;;
         HOST) CFG_HOST="$val" ;;
         REPO) CFG_REPO="$val" ;;
         GH_PROXY) CFG_GH_PROXY="$val" ;;
+        SIZHENG_MYSQL_DSN) CFG_MYSQL_DSN="$val" ;;
+        SIZHENG_REDIS_ADDR) CFG_REDIS_ADDR="$val" ;;
+        SIZHENG_REDIS_PASSWORD) CFG_REDIS_PASSWORD="$val" ;;
+        SIZHENG_REDIS_DB) CFG_REDIS_DB="$val" ;;
+        SIZHENG_DB_MAX_OPEN) CFG_DB_MAX_OPEN="$val" ;;
       esac
     done < "$CONFIG_FILE"
   fi
@@ -308,11 +363,21 @@ load_config() {
     HOST="${CLI_HOST:-${SIZHENG_HOST:-${CFG_HOST:-$DEFAULT_HOST}}}"
     REPO="${CFG_REPO:-$REPO_DEFAULT}"
     GH_PROXY="$(normalize_mirror "${CLI_MIRROR:-${GH_PROXY:-${CFG_GH_PROXY:-}}}")"
+    MYSQL_DSN="${CLI_MYSQL_DSN:-${SIZHENG_MYSQL_DSN:-${CFG_MYSQL_DSN:-}}}"
+    REDIS_ADDR="${CLI_REDIS_ADDR:-${SIZHENG_REDIS_ADDR:-${CFG_REDIS_ADDR:-}}}"
+    REDIS_PASSWORD="${CLI_REDIS_PASSWORD:-${SIZHENG_REDIS_PASSWORD:-${CFG_REDIS_PASSWORD:-}}}"
+    REDIS_DB="${CLI_REDIS_DB:-${SIZHENG_REDIS_DB:-${CFG_REDIS_DB:-0}}}"
+    DB_MAX_OPEN="${CLI_DB_MAX_OPEN:-${SIZHENG_DB_MAX_OPEN:-${CFG_DB_MAX_OPEN:-64}}}"
   else
     PORT="${CLI_PORT:-${CFG_PORT:-${SIZHENG_PORT:-$DEFAULT_PORT}}}"
     HOST="${CLI_HOST:-${CFG_HOST:-${SIZHENG_HOST:-$DEFAULT_HOST}}}"
     REPO="${CFG_REPO:-$REPO_DEFAULT}"
     GH_PROXY="$(normalize_mirror "${CLI_MIRROR:-${CFG_GH_PROXY:-${GH_PROXY:-}}}")"
+    MYSQL_DSN="${CLI_MYSQL_DSN:-${CFG_MYSQL_DSN:-${SIZHENG_MYSQL_DSN:-}}}"
+    REDIS_ADDR="${CLI_REDIS_ADDR:-${CFG_REDIS_ADDR:-${SIZHENG_REDIS_ADDR:-}}}"
+    REDIS_PASSWORD="${CLI_REDIS_PASSWORD:-${CFG_REDIS_PASSWORD:-${SIZHENG_REDIS_PASSWORD:-}}}"
+    REDIS_DB="${CLI_REDIS_DB:-${CFG_REDIS_DB:-${SIZHENG_REDIS_DB:-0}}}"
+    DB_MAX_OPEN="${CLI_DB_MAX_OPEN:-${CFG_DB_MAX_OPEN:-${SIZHENG_DB_MAX_OPEN:-64}}}"
   fi
 
   validate_port "$PORT"
@@ -321,17 +386,25 @@ load_config() {
 save_config() {
   mkdir -p "$INSTALL_DIR" "$DATA_DIR" "$BACKUPS_DIR"
   local tmp_cfg="${CONFIG_FILE}.tmp.$$"
-  cat > "$tmp_cfg" <<EOF
+  (
+    umask 077
+    cat > "$tmp_cfg" <<EOF
 PORT=${PORT}
 HOST=${HOST}
 REPO=${REPO}
-GH_PROXY=${GH_PROXY}
-SIZHENG_DIR=${INSTALL_DIR}
-SIZHENG_DB=${DB_PATH}
-SIZHENG_DATA_DIR=${CURRENT_LINK}/built
-SIZHENG_WEB_DIR=${CURRENT_LINK}/web
-SIZHENG_ADMIN_SOCK=${ADMIN_SOCK}
+GH_PROXY=$(sh_quote "$GH_PROXY")
+SIZHENG_DIR=$(sh_quote "$INSTALL_DIR")
+SIZHENG_DB=$(sh_quote "$DB_PATH")
+SIZHENG_DATA_DIR=$(sh_quote "${CURRENT_LINK}/built")
+SIZHENG_WEB_DIR=$(sh_quote "${CURRENT_LINK}/web")
+SIZHENG_ADMIN_SOCK=$(sh_quote "$ADMIN_SOCK")
+SIZHENG_MYSQL_DSN=$(sh_quote "$MYSQL_DSN")
+SIZHENG_REDIS_ADDR=$(sh_quote "$REDIS_ADDR")
+SIZHENG_REDIS_PASSWORD=$(sh_quote "$REDIS_PASSWORD")
+SIZHENG_REDIS_DB=${REDIS_DB}
+SIZHENG_DB_MAX_OPEN=${DB_MAX_OPEN}
 EOF
+  )
   chmod 600 "$tmp_cfg"
   mv -f "$tmp_cfg" "$CONFIG_FILE"
 }
@@ -511,7 +584,19 @@ flip_current_symlink() {
 
 snapshot_database() {
   local label="$1"
+  if [[ -n "${MYSQL_DSN:-}" ]]; then
+    log_info "当前使用 MySQL 外部数据库，跳过本地 SQLite VACUUM INTO 快照（请使用 mysqldump 定期备份）。" >&2
+    printf ''
+    return 0
+  fi
   if [[ ! -f "$DB_PATH" ]]; then
+    printf ''
+    return 0
+  fi
+  local db_size=0
+  db_size="$(stat -c%s "$DB_PATH" 2>/dev/null || wc -c < "$DB_PATH" 2>/dev/null || echo 0)"
+  if ((db_size > 2147483648)); then
+    log_warn "SQLite 数据库体积超过 2 GiB (${db_size} B)，为避免升级长时间阻塞已跳过自动 VACUUM INTO 快照；建议迁移至 MySQL 或手动备份。" >&2
     printf ''
     return 0
   fi
@@ -845,6 +930,16 @@ cmd_status() {
   echo "数据目录: ${DATA_DIR}"
   echo "当前版本: $(installed_version)"
   echo "监听地址: ${HOST}:${PORT}"
+  if [[ -n "${MYSQL_DSN:-}" ]]; then
+    echo "存储引擎: MySQL (DSN 已隐藏)"
+  else
+    echo "存储引擎: SQLite WAL (${DB_PATH})"
+  fi
+  if [[ -n "${REDIS_ADDR:-}" ]]; then
+    echo "缓存引擎: Redis (${REDIS_ADDR}, db=${REDIS_DB:-0})"
+  else
+    echo "缓存引擎: In-Memory"
+  fi
   if ((USE_SYSTEMD == 1)); then
     echo "运行模式: systemd ($(systemctl is-active "${APP_NAME}.service" 2>/dev/null || true))"
   elif is_daemon_running; then

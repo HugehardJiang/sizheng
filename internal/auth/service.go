@@ -4,12 +4,14 @@ import (
 	"container/list"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
 )
@@ -22,14 +24,14 @@ const (
 )
 
 var (
-	ErrUsernameTaken     = errors.New("用户名已被占用")
-	ErrEmailTaken        = errors.New("邮箱已被注册")
-	ErrInvalidCreds      = errors.New("用户名或密码错误")
-	ErrUserBanned        = errors.New("账号已被封禁")
-	ErrUserNotFound      = errors.New("用户不存在")
-	ErrSessionNotFound   = errors.New("会话不存在")
-	ErrForbiddenAdminOp  = errors.New("管理员账号变更仅限服务器 CLI 执行")
-	ErrInvalidRole       = errors.New("角色必须是 user 或 admin")
+	ErrUsernameTaken    = errors.New("用户名已被占用")
+	ErrEmailTaken       = errors.New("邮箱已被注册")
+	ErrInvalidCreds     = errors.New("用户名或密码错误")
+	ErrUserBanned       = errors.New("账号已被封禁")
+	ErrUserNotFound     = errors.New("用户不存在")
+	ErrSessionNotFound  = errors.New("会话不存在")
+	ErrForbiddenAdminOp = errors.New("管理员账号变更仅限服务器 CLI 执行")
+	ErrInvalidRole      = errors.New("角色必须是 user 或 admin")
 )
 
 // UserDTO is the public/authenticated representation of a user.
@@ -57,16 +59,16 @@ type SessionDTO struct {
 
 // AuthSession is attached to authenticated HTTP request contexts.
 type AuthSession struct {
-	User      UserDTO
-	TokenHash string
-	ExpiresAt int64
-	LastSeen  int64
+	User      UserDTO `json:"user"`
+	TokenHash string  `json:"tokenHash"`
+	ExpiresAt int64   `json:"expiresAt"`
+	LastSeen  int64   `json:"lastSeen"`
 }
 
 type cachedSession struct {
-	key        string
-	session    AuthSession
-	cachedAt   time.Time
+	key      string
+	session  AuthSession
+	cachedAt time.Time
 }
 
 type sessionLRU struct {
@@ -153,6 +155,7 @@ func (c *sessionLRU) Clear() {
 type Service struct {
 	store     *store.Store
 	ipExtract *httpx.IPExtractor
+	distCache *cache.Cache
 	cache     *sessionLRU
 	loginRL   *httpx.SlidingWindowLimiter
 	regRL     *httpx.SlidingWindowLimiter
@@ -174,21 +177,67 @@ func NewService(st *store.Store, ipEx *httpx.IPExtractor) *Service {
 	}
 }
 
-func (s *Service) hashPassword(pw string) (string, error) {
+// SetCache attaches an optional distributed Redis/Memory Cache for multi-node sessions and rate limits.
+func (s *Service) SetCache(c *cache.Cache) {
+	s.distCache = c
+}
+
+func (s *Service) hashPassword(ctx context.Context, pw string) (string, error) {
 	if s.fastHashForTest {
-		return hashPasswordWithParams(pw, 8*1024, 1, 1, 32)
+		return hashPasswordWithParamsContext(ctx, pw, 8*1024, 1, 1, 32)
 	}
-	return HashPassword(pw)
+	return HashPasswordContext(ctx, pw)
+}
+
+// InvalidateTokenCache immediately evicts a single session token from local cache.
+func (s *Service) InvalidateTokenCache(tokenHash string) {
+	s.cache.Delete(tokenHash)
 }
 
 // InvalidateUserCache immediately evicts all cached sessions for userID.
 func (s *Service) InvalidateUserCache(userID int64) {
 	s.cache.DeleteByUser(userID)
+	if s.useRedisSessionCache() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		s.distCache.DeleteUserSessions(ctx, userID)
+	}
 }
 
 // InvalidateAllCache clears the entire in-memory session cache (called via live admin socket).
 func (s *Service) InvalidateAllCache() {
 	s.cache.Clear()
+}
+
+func (s *Service) useRedisSessionCache() bool {
+	return s.distCache != nil && s.distCache.Enabled()
+}
+
+func (s *Service) cacheSetSession(ctx context.Context, sess AuthSession) {
+	if s.useRedisSessionCache() {
+		ttl := time.Until(time.UnixMilli(sess.ExpiresAt))
+		if ttl > 0 {
+			if raw, err := json.Marshal(sess); err == nil {
+				s.distCache.SetSession(ctx, sess.TokenHash, sess.User.ID, raw, ttl)
+			}
+		}
+		return
+	}
+	s.cache.Set(sess.TokenHash, sess)
+}
+
+func (s *Service) cacheDeleteToken(ctx context.Context, tokenHash string) {
+	s.cache.Delete(tokenHash)
+	if s.useRedisSessionCache() {
+		s.distCache.DeleteSession(ctx, tokenHash)
+	}
+}
+
+func (s *Service) cacheDeleteUser(ctx context.Context, userID int64) {
+	s.cache.DeleteByUser(userID)
+	if s.useRedisSessionCache() {
+		s.distCache.DeleteUserSessions(ctx, userID)
+	}
 }
 
 // Register creates a regular 'user' account and starts a new session.
@@ -214,7 +263,7 @@ func (s *Service) Register(ctx context.Context, username, password, displayName,
 		displayName = string([]rune(displayName)[:32])
 	}
 
-	pwHash, err := s.hashPassword(password)
+	pwHash, err := s.hashPassword(ctx, password)
 	if err != nil {
 		return nil, "", err
 	}
@@ -232,11 +281,11 @@ func (s *Service) Register(ctx context.Context, username, password, displayName,
 			VALUES (?, ?, ?, ?, 'user', 0, 0, 0, ?, ?)
 		`, username, displayName, emailArg, pwHash, nowMs, nowMs)
 		if err != nil {
-			msg := strings.ToLower(err.Error())
-			if strings.Contains(msg, "users.email") {
-				return ErrEmailTaken
-			}
-			if strings.Contains(msg, "unique") {
+			if store.IsUniqueViolation(err) {
+				msg := strings.ToLower(err.Error())
+				if strings.Contains(msg, "email") {
+					return ErrEmailTaken
+				}
 				return ErrUsernameTaken
 			}
 			return err
@@ -280,23 +329,30 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent, clie
 	var pwHash string
 	var email sql.NullString
 	var bannedInt int
+	// Both SQLite (COLLATE NOCASE column) and MySQL (utf8mb4_unicode_ci) match usernames case-insensitively on the unique index.
 	err := s.store.ReadDB.QueryRowContext(ctx, `
 		SELECT id, username, display_name, email, password_hash, role, banned, trust_level, sync_seq, created_at_ms
 		FROM users
-		WHERE username = ? COLLATE NOCASE
+		WHERE username = ?
 	`, username).Scan(
 		&user.ID, &user.Username, &user.DisplayName, &email,
 		&pwHash, &user.Role, &bannedInt, &user.TrustLevel, &user.SyncSeq, &user.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Burn constant work to reduce username enumeration timing side channel.
-		_ = VerifyPassword(password, "$argon2id$v=19$m=65536,t=2,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+		// Burn bounded work to reduce username enumeration timing side channel.
+		if _, vErr := VerifyPasswordContext(ctx, password, "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); errors.Is(vErr, ErrAuthBusy) {
+			return nil, "", ErrAuthBusy
+		}
 		return nil, "", ErrInvalidCreds
 	}
 	if err != nil {
 		return nil, "", err
 	}
-	if !VerifyPassword(password, pwHash) {
+	ok, vErr := VerifyPasswordContext(ctx, password, pwHash)
+	if vErr != nil {
+		return nil, "", vErr
+	}
+	if !ok {
 		return nil, "", ErrInvalidCreds
 	}
 	user.Email = email.String
@@ -339,7 +395,7 @@ func (s *Service) createSession(ctx context.Context, user UserDTO, userAgent, cl
 		return "", err
 	}
 
-	s.cache.Set(tokHash, AuthSession{
+	s.cacheSetSession(ctx, AuthSession{
 		User:      user,
 		TokenHash: tokHash,
 		ExpiresAt: expMs,
@@ -348,7 +404,7 @@ func (s *Service) createSession(ctx context.Context, user UserDTO, userAgent, cl
 	return rawTok, nil
 }
 
-// LookupSession validates an opaque cookie token against LRU cache + SQLite.
+// LookupSession validates an opaque cookie token against Cache (L1/Redis) + DB.
 func (s *Service) LookupSession(ctx context.Context, rawToken string) (*AuthSession, error) {
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
@@ -357,7 +413,27 @@ func (s *Service) LookupSession(ctx context.Context, rawToken string) (*AuthSess
 	tokHash := HashSessionToken(rawToken)
 	nowMs := time.Now().UnixMilli()
 
-	if cached, ok := s.cache.Get(tokHash); ok {
+	if s.useRedisSessionCache() {
+		if raw, ok := s.distCache.GetSession(ctx, tokHash); ok {
+			var cached AuthSession
+			if json.Unmarshal(raw, &cached) == nil {
+				if cached.User.Banned || cached.ExpiresAt <= nowMs {
+					s.distCache.DeleteSession(ctx, tokHash)
+					return nil, nil
+				}
+				// Populate L1 when hit came from Redis
+				if ttl := time.Until(time.UnixMilli(cached.ExpiresAt)); ttl > 0 {
+					s.distCache.SetSessionL1(tokHash, cached.User.ID, raw, ttl)
+				}
+				if nowMs-cached.LastSeen > lastSeenThrottle.Milliseconds() {
+					s.touchSessionAsync(tokHash, nowMs)
+					cached.LastSeen = nowMs
+					s.cacheSetSession(ctx, cached)
+				}
+				return &cached, nil
+			}
+		}
+	} else if cached, ok := s.cache.Get(tokHash); ok {
 		if cached.User.Banned || cached.ExpiresAt <= nowMs {
 			s.cache.Delete(tokHash)
 			return nil, nil
@@ -400,7 +476,7 @@ func (s *Service) LookupSession(ctx context.Context, rawToken string) (*AuthSess
 		s.touchSessionAsync(tokHash, nowMs)
 		sess.LastSeen = nowMs
 	}
-	s.cache.Set(tokHash, sess)
+	s.cacheSetSession(ctx, sess)
 	return &sess, nil
 }
 
@@ -412,12 +488,12 @@ func (s *Service) touchSessionAsync(tokHash string, nowMs int64) {
 	}()
 }
 
-// Logout revokes the given session token hash immediately.
+// Logout revokes the given session token hash immediately across all nodes.
 func (s *Service) Logout(ctx context.Context, tokenHash string) error {
 	if tokenHash == "" {
 		return nil
 	}
-	s.cache.Delete(tokenHash)
+	s.cacheDeleteToken(ctx, tokenHash)
 	_, err := s.store.WriteDB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
 	return err
 }
@@ -457,25 +533,38 @@ func sessionPublicID(tokenHash string) string {
 	return tokenHash
 }
 
+func isHexPrefix(s string) bool {
+	if len(s) < 8 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 // RevokeSession deletes a specific session belonging to userID by its public ID prefix.
 func (s *Service) RevokeSession(ctx context.Context, userID int64, sessionID string) error {
-	sessionID = strings.TrimSpace(sessionID)
-	if len(sessionID) < 8 {
+	sessionID = strings.TrimSpace(strings.ToLower(sessionID))
+	if !isHexPrefix(sessionID) {
 		return ErrSessionNotFound
 	}
 	var tokenHash string
 	err := s.store.ReadDB.QueryRowContext(ctx, `
 		SELECT token_hash FROM sessions
-		WHERE user_id = ? AND substr(token_hash, 1, ?) = ?
+		WHERE user_id = ? AND token_hash LIKE ?
 		LIMIT 1
-	`, userID, len(sessionID), sessionID).Scan(&tokenHash)
+	`, userID, sessionID+"%").Scan(&tokenHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrSessionNotFound
 	}
 	if err != nil {
 		return err
 	}
-	s.cache.Delete(tokenHash)
+	s.cacheDeleteToken(ctx, tokenHash)
 	_, err = s.store.WriteDB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
 	return err
 }
@@ -502,11 +591,15 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, currentPassw
 	if err != nil {
 		return "", err
 	}
-	if !VerifyPassword(currentPassword, pwHash) {
+	ok, vErr := VerifyPasswordContext(ctx, currentPassword, pwHash)
+	if vErr != nil {
+		return "", vErr
+	}
+	if !ok {
 		return "", ErrInvalidCreds
 	}
 
-	newHash, err := s.hashPassword(newPassword)
+	newHash, err := s.hashPassword(ctx, newPassword)
 	if err != nil {
 		return "", err
 	}
@@ -521,7 +614,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, currentPassw
 	if err != nil {
 		return "", err
 	}
-	s.cache.DeleteByUser(userID)
+	s.cacheDeleteUser(ctx, userID)
 	user.Email = email.String
 	user.Banned = bannedInt != 0
 	return s.createSession(ctx, user, userAgent, clientIP)
@@ -617,7 +710,7 @@ func (s *Service) AdminSetBanned(ctx context.Context, targetUserID int64, banned
 	if err != nil {
 		return err
 	}
-	s.cache.DeleteByUser(targetUserID)
+	s.cacheDeleteUser(ctx, targetUserID)
 	return nil
 }
 
@@ -638,7 +731,7 @@ func (s *Service) AdminResetPassword(ctx context.Context, targetUserID int64, ne
 		return ErrForbiddenAdminOp
 	}
 
-	pwHash, err := s.hashPassword(newPassword)
+	pwHash, err := s.hashPassword(ctx, newPassword)
 	if err != nil {
 		return err
 	}
@@ -653,7 +746,7 @@ func (s *Service) AdminResetPassword(ctx context.Context, targetUserID int64, ne
 	if err != nil {
 		return err
 	}
-	s.cache.DeleteByUser(targetUserID)
+	s.cacheDeleteUser(ctx, targetUserID)
 	return nil
 }
 
@@ -682,7 +775,7 @@ func (s *Service) CreateUserCLI(ctx context.Context, username, password, display
 	if displayName == "" {
 		displayName = username
 	}
-	pwHash, err := s.hashPassword(password)
+	pwHash, err := s.hashPassword(ctx, password)
 	if err != nil {
 		return nil, err
 	}
@@ -702,6 +795,12 @@ func (s *Service) CreateUserCLI(ctx context.Context, username, password, display
 			VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)
 		`, username, displayName, emailArg, pwHash, role, trust, nowMs, nowMs)
 		if err != nil {
+			if store.IsUniqueViolation(err) {
+				if strings.Contains(strings.ToLower(err.Error()), "email") {
+					return ErrEmailTaken
+				}
+				return ErrUsernameTaken
+			}
 			return err
 		}
 		id, err := res.LastInsertId()
@@ -731,7 +830,7 @@ func (s *Service) SetRoleCLI(ctx context.Context, username, role string) (int64,
 		return 0, ErrInvalidRole
 	}
 	var userID int64
-	err := s.store.ReadDB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&userID)
+	err := s.store.ReadDB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, strings.TrimSpace(username)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrUserNotFound
 	}
@@ -746,7 +845,7 @@ func (s *Service) SetRoleCLI(ctx context.Context, username, role string) (int64,
 	if err != nil {
 		return 0, err
 	}
-	s.cache.DeleteByUser(userID)
+	s.cacheDeleteUser(ctx, userID)
 	return userID, nil
 }
 
@@ -756,14 +855,14 @@ func (s *Service) SetPasswordCLI(ctx context.Context, username, newPassword stri
 		return 0, err
 	}
 	var userID int64
-	err := s.store.ReadDB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&userID)
+	err := s.store.ReadDB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, strings.TrimSpace(username)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrUserNotFound
 	}
 	if err != nil {
 		return 0, err
 	}
-	pwHash, err := s.hashPassword(newPassword)
+	pwHash, err := s.hashPassword(ctx, newPassword)
 	if err != nil {
 		return 0, err
 	}
@@ -778,14 +877,14 @@ func (s *Service) SetPasswordCLI(ctx context.Context, username, newPassword stri
 	if err != nil {
 		return 0, err
 	}
-	s.cache.DeleteByUser(userID)
+	s.cacheDeleteUser(ctx, userID)
 	return userID, nil
 }
 
 // SetBannedByUsernameCLI bans or unbans any user from CLI and revokes sessions on ban.
 func (s *Service) SetBannedByUsernameCLI(ctx context.Context, username string, banned bool) (int64, error) {
 	var userID int64
-	err := s.store.ReadDB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&userID)
+	err := s.store.ReadDB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, strings.TrimSpace(username)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrUserNotFound
 	}
@@ -810,7 +909,7 @@ func (s *Service) SetBannedByUsernameCLI(ctx context.Context, username string, b
 	if err != nil {
 		return 0, err
 	}
-	s.cache.DeleteByUser(userID)
+	s.cacheDeleteUser(ctx, userID)
 	return userID, nil
 }
 

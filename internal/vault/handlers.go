@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"time"
 
 	"sizheng/internal/auth"
 	"sizheng/internal/httpx"
@@ -18,8 +19,16 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux, authSvc *auth.Service, ipEx
 	mux.Handle("POST /api/v1/vault/unlock", authSvc.OptionalAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		ip := ipEx.ClientIP(r)
-		if allowed, _, retry := s.unlockRL.Allow(ip); !allowed {
-			sec := int(math.Ceil(retry.Seconds()))
+		allowed := true
+		sec := 0
+		if s.distCache != nil {
+			allowed, sec = s.distCache.AllowRateLimit(r.Context(), "vault_unlock", ip, 10, time.Minute)
+		} else {
+			ok, _, wait := s.unlockRL.Allow(ip)
+			allowed = ok
+			sec = int(math.Ceil(wait.Seconds()))
+		}
+		if !allowed {
 			if sec < 1 {
 				sec = 1
 			}

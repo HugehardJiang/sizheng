@@ -91,8 +91,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/auth/password", s.RequireAuth(http.HandlerFunc(s.handleChangePassword)))
 }
 
-func writeRateLimit(w http.ResponseWriter, retryAfter time.Duration, msg string) {
-	sec := int(math.Ceil(retryAfter.Seconds()))
+func writeRateLimitSec(w http.ResponseWriter, sec int, msg string) {
 	if sec < 1 {
 		sec = 1
 	}
@@ -105,10 +104,35 @@ func writeRateLimit(w http.ResponseWriter, retryAfter time.Duration, msg string)
 	})
 }
 
+func writeAuthBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "2")
+	httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"ok":            false,
+		"error":         "service_busy",
+		"message":       ErrAuthBusy.Error(),
+		"retryAfterSec": 2,
+	})
+}
+
+func (s *Service) allowAuthRate(r *http.Request, scope, ip string, limit int, window time.Duration, fallback *httpx.SlidingWindowLimiter) (bool, int) {
+	if s.distCache != nil {
+		return s.distCache.AllowRateLimit(r.Context(), scope, ip, limit, window)
+	}
+	allowed, _, retry := fallback.Allow(ip)
+	if allowed {
+		return true, 0
+	}
+	sec := int(math.Ceil(retry.Seconds()))
+	if sec < 1 {
+		sec = 1
+	}
+	return false, sec
+}
+
 func (s *Service) handleRegister(w http.ResponseWriter, r *http.Request) {
 	ip := s.ipExtract.ClientIP(r)
-	if allowed, _, retry := s.regRL.Allow(ip); !allowed {
-		writeRateLimit(w, retry, "注册过于频繁，请稍后再试")
+	if allowed, retrySec := s.allowAuthRate(r, "auth_reg", ip, 6, 10*time.Minute, s.regRL); !allowed {
+		writeRateLimitSec(w, retrySec, "注册过于频繁，请稍后再试")
 		return
 	}
 	var req struct {
@@ -124,6 +148,8 @@ func (s *Service) handleRegister(w http.ResponseWriter, r *http.Request) {
 	user, rawTok, err := s.Register(r.Context(), req.Username, req.Password, req.DisplayName, req.Email, r.UserAgent(), ip)
 	if err != nil {
 		switch {
+		case errors.Is(err, ErrAuthBusy):
+			writeAuthBusy(w)
 		case errors.Is(err, ErrInvalidUsername), errors.Is(err, ErrInvalidPassword), errors.Is(err, ErrInvalidEmail):
 			httpx.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
 		case errors.Is(err, ErrUsernameTaken):
@@ -144,8 +170,8 @@ func (s *Service) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := s.ipExtract.ClientIP(r)
-	if allowed, _, retry := s.loginRL.Allow(ip); !allowed {
-		writeRateLimit(w, retry, "登录尝试过于频繁，请稍后再试")
+	if allowed, retrySec := s.allowAuthRate(r, "auth_login", ip, 15, time.Minute, s.loginRL); !allowed {
+		writeRateLimitSec(w, retrySec, "登录尝试过于频繁，请稍后再试")
 		return
 	}
 	var req struct {
@@ -159,6 +185,8 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	user, rawTok, err := s.Login(r.Context(), req.Username, req.Password, r.UserAgent(), ip)
 	if err != nil {
 		switch {
+		case errors.Is(err, ErrAuthBusy):
+			writeAuthBusy(w)
 		case errors.Is(err, ErrInvalidCreds):
 			httpx.WriteError(w, http.StatusUnauthorized, "invalid_credentials", err.Error())
 		case errors.Is(err, ErrUserBanned):
@@ -242,6 +270,8 @@ func (s *Service) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	newTok, err := s.ChangePassword(r.Context(), sess.User.ID, req.CurrentPassword, req.NewPassword, r.UserAgent(), ip)
 	if err != nil {
 		switch {
+		case errors.Is(err, ErrAuthBusy):
+			writeAuthBusy(w)
 		case errors.Is(err, ErrInvalidPassword):
 			httpx.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
 		case errors.Is(err, ErrInvalidCreds):

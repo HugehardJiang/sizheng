@@ -9,7 +9,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -300,5 +302,61 @@ func BenchmarkServeStatsSnapshot(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
+	}
+}
+
+func TestMySQLUpsertSQLDialectAndIntegration(t *testing.T) {
+	qSQL := questionStatsUpsertSQL(true)
+	rSQL := rejectionStatsUpsertSQL(true)
+	if strings.Contains(strings.ToUpper(qSQL), "ON CONFLICT") || !strings.Contains(strings.ToUpper(qSQL), "ON DUPLICATE KEY UPDATE") {
+		t.Fatalf("invalid MySQL question upsert SQL: %s", qSQL)
+	}
+	if strings.Contains(strings.ToUpper(rSQL), "ON CONFLICT") || !strings.Contains(strings.ToUpper(rSQL), "ON DUPLICATE KEY UPDATE") {
+		t.Fatalf("invalid MySQL rejection upsert SQL: %s", rSQL)
+	}
+
+	dsn := os.Getenv("TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("TEST_MYSQL_DSN not set; skipping live MySQL telemetry integration test")
+	}
+	st, err := store.OpenConfig(store.Config{MySQLDSN: dsn})
+	if err != nil {
+		t.Fatalf("open mysql store: %v", err)
+	}
+	defer st.Close()
+
+	cfg := DefaultConfig()
+	cfg.MinSamples = 5
+	cat := makeTestCatalog()
+	eng := NewEngine(cfg, st, cat)
+
+	for i := 0; i < 6; i++ {
+		eng.IngestEvents("mayuan", fmt.Sprintf("my-it-%d", i), fmt.Sprintf("10.1.0.%d", i+1), []AnswerEvent{
+			{QuestionID: "mayuan:q-01", Selected: []string{"C"}, DurationMs: 9000, Source: "practice"},
+		})
+	}
+	// Trigger a rejection too so rejection_stats MySQL UPSERT is exercised
+	eng.IngestEvents("mayuan", "my-it-bad", "10.1.0.99", []AnswerEvent{
+		{QuestionID: "mayuan:does-not-exist", Selected: []string{"A"}, DurationMs: 9000, Source: "practice"},
+	})
+
+	ctx := context.Background()
+	if err := eng.FlushNow(ctx); err != nil {
+		t.Fatalf("MySQL FlushNow 1: %v", err)
+	}
+	// Second flush exercises ON DUPLICATE KEY UPDATE path
+	eng.IngestEvents("mayuan", "my-it-extra", "10.1.0.77", []AnswerEvent{
+		{QuestionID: "mayuan:q-01", Selected: []string{"A"}, DurationMs: 9000, Source: "practice"},
+	})
+	if err := eng.FlushNow(ctx); err != nil {
+		t.Fatalf("MySQL FlushNow 2: %v", err)
+	}
+
+	eng2 := NewEngine(cfg, st, cat)
+	if err := eng2.LoadFromStore(ctx); err != nil {
+		t.Fatalf("MySQL LoadFromStore: %v", err)
+	}
+	if eng2.PublishedCount("mayuan") < 1 {
+		t.Fatalf("expected >=1 published question after MySQL reload, got %d", eng2.PublishedCount("mayuan"))
 	}
 }

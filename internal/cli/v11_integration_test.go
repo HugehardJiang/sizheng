@@ -1,0 +1,247 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"sizheng/internal/auth"
+	"sizheng/internal/errata"
+	syncsvc "sizheng/internal/sync"
+)
+
+func TestDBCheckCLIAndHealthzFields(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "check.db")
+
+	if err := Run([]string{"db", "check", "--db", dbPath}); err != nil {
+		t.Fatalf("sizheng db check failed: %v", err)
+	}
+
+	app, err := NewAppServer(ctx, ServerConfig{
+		Host:   "127.0.0.1",
+		Port:   0,
+		DBPath: dbPath,
+	})
+	if err != nil {
+		t.Fatalf("NewAppServer: %v", err)
+	}
+	defer func() { _ = app.Close(context.Background()) }()
+
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	app.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz status %d: %s", rec.Code, rec.Body.String())
+	}
+	var h struct {
+		Status       string `json:"status"`
+		DBDriver     string `json:"dbDriver"`
+		RedisEnabled bool   `json:"redisEnabled"`
+		StorageMode  string `json:"storageMode"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &h); err != nil {
+		t.Fatalf("unmarshal healthz: %v", err)
+	}
+	if h.Status != "ok" || h.DBDriver != "sqlite" || h.RedisEnabled || h.StorageMode != "zstd-snapshot" {
+		t.Fatalf("unexpected healthz fields: %+v", h)
+	}
+}
+
+// TestMySQLAndRedisFullStackIntegration runs live end-to-end verification across MySQL 8.0 + Redis 7
+// in GitHub Actions (env-gated on TEST_MYSQL_DSN and TEST_REDIS_ADDR).
+func TestMySQLAndRedisFullStackIntegration(t *testing.T) {
+	mysqlDSN := os.Getenv("TEST_MYSQL_DSN")
+	redisAddr := os.Getenv("TEST_REDIS_ADDR")
+	if mysqlDSN == "" || redisAddr == "" {
+		t.Skip("TEST_MYSQL_DSN / TEST_REDIS_ADDR not set; skipping live MySQL+Redis integration test")
+	}
+
+	ctx := context.Background()
+	// Start TWO independent AppServer nodes sharing MySQL + Redis to test multi-node Pub/Sub!
+	nodeA, err := NewAppServer(ctx, ServerConfig{
+		Host:      "127.0.0.1",
+		Port:      0,
+		MySQLDSN:  mysqlDSN,
+		RedisAddr: redisAddr,
+	})
+	if err != nil {
+		t.Fatalf("start nodeA (MySQL+Redis): %v", err)
+	}
+	defer func() { _ = nodeA.Close(context.Background()) }()
+
+	nodeB, err := NewAppServer(ctx, ServerConfig{
+		Host:      "127.0.0.1",
+		Port:      0,
+		MySQLDSN:  mysqlDSN,
+		RedisAddr: redisAddr,
+	})
+	if err != nil {
+		t.Fatalf("start nodeB (MySQL+Redis): %v", err)
+	}
+	defer func() { _ = nodeB.Close(context.Background()) }()
+
+	// 1. Healthz reports mysql + redisEnabled=true + zstd-snapshot
+	hRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(hRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	var h map[string]any
+	_ = json.Unmarshal(hRec.Body.Bytes(), &h)
+	if h["dbDriver"] != "mysql" || h["redisEnabled"] != true || h["storageMode"] != "zstd-snapshot" {
+		t.Fatalf("unexpected MySQL+Redis healthz: %+v", h)
+	}
+
+	// 2. Register user on nodeA, verify session works on nodeB via Redis, then ban -> instant cross-node revoke!
+	uname := "mru_" + time.Now().Format("150405")
+	regRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(regRec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
+		bytes.NewBufferString(`{"username":"`+uname+`","password":"Password123"}`)))
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register on MySQL failed %d: %s", regRec.Code, regRec.Body.String())
+	}
+	var sessCookie *http.Cookie
+	for _, c := range regRec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	meReqB := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	meReqB.AddCookie(sessCookie)
+	meRecB := httptest.NewRecorder()
+	nodeB.Handler.ServeHTTP(meRecB, meReqB)
+	var meResp struct {
+		Authenticated bool         `json:"authenticated"`
+		User          *auth.UserDTO `json:"user"`
+	}
+	_ = json.Unmarshal(meRecB.Body.Bytes(), &meResp)
+	if !meResp.Authenticated || meResp.User == nil {
+		t.Fatalf("expected session from nodeA to authenticate on nodeB via Redis: %s", meRecB.Body.String())
+	}
+
+	// 3. Zstd CRDT delta sync on MySQL + answer-gating check + comment + like/unlike (MySQL CASE WHEN)
+	deltaBody := `{"lastSyncSeq":0,"records":[{"courseId":"xigai","questionId":"xigai:q-mysql-1","attempts":1,"correctCount":1,"wrongCount":0,"lastAttemptAt":1735000000000,"lastResult":"correct"}],"exams":[{"examId":"xigai:ex-1","courseId":"xigai","score":90,"createdAt":1735000000000,"payload":{"id":"xigai:ex-1"}}],"notes":[{"courseId":"xigai","sectionId":"xigai:s1","note":{"title":"n1"},"updatedAt":1735000000000}],"prefs":[{"courseId":"xigai","prefs":{"examDate":"2027-01-01"},"updatedAt":1735000000000}]}`
+	dReq := httptest.NewRequest(http.MethodPost, "/api/v1/sync/delta", bytes.NewBufferString(deltaBody))
+	dReq.AddCookie(sessCookie)
+	dRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(dRec, dReq)
+	if dRec.Code != http.StatusOK {
+		t.Fatalf("sync delta on MySQL failed %d: %s", dRec.Code, dRec.Body.String())
+	}
+
+	// Post comment on answered question (verifies HasAnswered via Zstd snapshot on MySQL!)
+	cReq := httptest.NewRequest(http.MethodPost, "/api/v1/questions/xigai:q-mysql-1/comments",
+		bytes.NewBufferString(`{"courseId":"xigai","tag":"mnemonic","content":"MySQL与Redis全链路集成测试口诀"}`))
+	cReq.AddCookie(sessCookie)
+	cRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(cRec, cReq)
+	if cRec.Code != http.StatusCreated {
+		t.Fatalf("create comment on MySQL failed %d: %s", cRec.Code, cRec.Body.String())
+	}
+	var cResp struct {
+		Comment struct {
+			ID int64 `json:"id"`
+		} `json:"comment"`
+	}
+	_ = json.Unmarshal(cRec.Body.Bytes(), &cResp)
+
+	// Toggle like ON and OFF (verifies MySQL-safe CASE WHEN like_count > 0!)
+	for _, wantLiked := range []bool{true, false} {
+		lReq := httptest.NewRequest(http.MethodPost, "/api/v1/comments/"+jsonNum(cResp.Comment.ID)+"/like", nil)
+		lReq.AddCookie(sessCookie)
+		lRec := httptest.NewRecorder()
+		nodeA.Handler.ServeHTTP(lRec, lReq)
+		if lRec.Code != http.StatusOK {
+			t.Fatalf("toggle like (%v) on MySQL failed %d: %s", wantLiked, lRec.Code, lRec.Body.String())
+		}
+	}
+
+	// 4. Redis Lua 6-digit burn-on-read cross-node (upload on nodeA, download on nodeB, second download 404!)
+	ephPayload := `{"app":"sizheng","version":1,"exportedAt":"2026-12-20T00:00:00Z","examDate":"2027-01-01","records":{"xigai:q1":{"questionId":"xigai:q1","attempts":1}},"examHistory":[],"customNotes":{}}`
+	upRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(upRec, httptest.NewRequest(http.MethodPost, "/api/v1/sync/ephemeral/upload", bytes.NewBufferString(ephPayload)))
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("redis ephemeral upload failed %d: %s", upRec.Code, upRec.Body.String())
+	}
+	var upResp struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(upRec.Body.Bytes(), &upResp)
+	dlRec1 := httptest.NewRecorder()
+	nodeB.Handler.ServeHTTP(dlRec1, httptest.NewRequest(http.MethodPost, "/api/v1/sync/ephemeral/download", bytes.NewBufferString(`{"code":"`+upResp.Code+`"}`)))
+	if dlRec1.Code != http.StatusOK {
+		t.Fatalf("redis ephemeral cross-node download failed %d: %s", dlRec1.Code, dlRec1.Body.String())
+	}
+	dlRec2 := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(dlRec2, httptest.NewRequest(http.MethodPost, "/api/v1/sync/ephemeral/download", bytes.NewBufferString(`{"code":"`+upResp.Code+`"}`)))
+	if dlRec2.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after Redis Lua burn-on-read, got %d", dlRec2.Code)
+	}
+
+	// 5. Cross-node Redis Pub/Sub hot-patch invalidation (publish on nodeA -> nodeB sees patch immediately!)
+	adm, err := nodeA.Auth.CreateUserCLI(ctx, "adm_"+time.Now().Format("150405"), "AdminPass123", "Adm", "", "admin")
+	if err != nil {
+		t.Fatalf("create admin on MySQL: %v", err)
+	}
+	stem := "Redis Pub/Sub 跨节点热更新题干"
+	if _, err := nodeA.Errata.UpsertPatch(ctx, adm.ID, "xigai", "xigai:q-pubsub-1", errata.QuestionPatchFields{Stem: &stem}, nil, false, ""); err != nil {
+		t.Fatalf("upsert patch on MySQL: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	synced := false
+	for time.Now().Before(deadline) {
+		pRec := httptest.NewRecorder()
+		nodeB.Handler.ServeHTTP(pRec, httptest.NewRequest(http.MethodGet, "/api/v1/courses/xigai/patches", nil))
+		if bytes.Contains(pRec.Body.Bytes(), []byte("xigai:q-pubsub-1")) {
+			synced = true
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !synced {
+		t.Fatal("expected nodeB to receive hot-patch via Redis Pub/Sub within 2s")
+	}
+
+	// 6. Vault DEK + Passcode on MySQL
+	if err := nodeA.Vault.UpsertKey(ctx, "xigai", "MYSQL_DEK_XG", "h-my"); err != nil {
+		t.Fatalf("upsert vault key on MySQL: %v", err)
+	}
+	pcCode := "MYSQL" + time.Now().Format("150405")
+	if _, err := nodeA.Vault.CreatePasscode(ctx, pcCode, "xigai", "ci", 0, nil, &adm.ID); err != nil {
+		t.Fatalf("create passcode on MySQL: %v", err)
+	}
+	vRes, err := nodeB.Vault.Unlock(ctx, pcCode, "xigai", meResp.User.ID)
+	if err != nil || vRes.RawKeys["xigai"] != "MYSQL_DEK_XG" {
+		t.Fatalf("vault unlock on MySQL failed: res=%+v err=%v", vRes, err)
+	}
+
+	// 7. SQLite -> MySQL 1-shot migration tool
+	srcSQLite := filepath.Join(t.TempDir(), "src.db")
+	srcApp, err := NewAppServer(ctx, ServerConfig{DBPath: srcSQLite})
+	if err != nil {
+		t.Fatalf("init src sqlite: %v", err)
+	}
+	srcUser, _ := srcApp.Auth.CreateUserCLI(ctx, "mig_"+time.Now().Format("150405"), "Password123", "Mig", "", "user")
+	_, _ = srcApp.Sync.Delta.SyncDelta(ctx, srcUser.ID, syncsvc.DeltaRequest{
+		Records: []syncsvc.DeltaRecord{{CourseID: "mayuan", QuestionID: "mayuan:q-mig-1", Attempts: 2, CorrectCount: 2, LastAttemptAt: 1735000000000, LastResult: "correct"}},
+	})
+	_ = srcApp.Close(ctx)
+
+	var migOut bytes.Buffer
+	if err := MigrateSQLiteToMySQL(ctx, srcSQLite, mysqlDSN, &migOut); err != nil {
+		t.Fatalf("MigrateSQLiteToMySQL failed: %v\n%s", err, migOut.String())
+	}
+}
+
+func jsonNum(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

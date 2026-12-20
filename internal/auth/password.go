@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -9,18 +10,26 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
 
 const (
-	argonMemory  uint32 = 64 * 1024 // 64 MiB
+	// OWASP 2024 Argon2id baseline: 19 MiB, t=2, p=1.
+	// VerifyPassword remains 100% compatible with legacy 64 MiB (m=65536,t=2,p=2) PHC hashes.
+	argonMemory  uint32 = 19 * 1024 // 19456 KiB (19 MiB)
 	argonTime    uint32 = 2
-	argonThreads uint8  = 2
+	argonThreads uint8  = 1
 	argonKeyLen  uint32 = 32
 	argonSaltLen        = 16
+
+	argonAcquireTimeout = 3 * time.Second
 )
 
 var (
@@ -30,7 +39,59 @@ var (
 	ErrInvalidUsername = errors.New("用户名需为 3-32 位字母、数字、下划线或连字符")
 	ErrInvalidPassword = errors.New("密码长度需在 8-128 位之间")
 	ErrInvalidEmail    = errors.New("邮箱格式无效")
+	ErrAuthBusy        = errors.New("登录验证高峰期，请 2 秒后重试")
 )
+
+var (
+	argonSemMu     sync.RWMutex
+	argonSem       = make(chan struct{}, defaultArgonConcurrency())
+	argonWaitLimit = argonAcquireTimeout
+	argonActive    atomic.Int32
+)
+
+func defaultArgonConcurrency() int {
+	n := runtime.NumCPU()
+	if n < 2 {
+		return 2
+	}
+	return n
+}
+
+// ArgonConcurrencyLimit returns the current bounded Argon2id concurrency slot count.
+func ArgonConcurrencyLimit() int {
+	argonSemMu.RLock()
+	defer argonSemMu.RUnlock()
+	return cap(argonSem)
+}
+
+// ActiveArgonCount returns the number of currently executing Argon2id operations.
+func ActiveArgonCount() int32 {
+	return argonActive.Load()
+}
+
+func acquireArgonSlot(ctx context.Context) (func(), error) {
+	argonSemMu.RLock()
+	sem := argonSem
+	waitLimit := argonWaitLimit
+	argonSemMu.RUnlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, waitLimit)
+	defer cancel()
+
+	select {
+	case sem <- struct{}{}:
+		argonActive.Add(1)
+		return func() {
+			argonActive.Add(-1)
+			<-sem
+		}, nil
+	case <-waitCtx.Done():
+		return nil, ErrAuthBusy
+	}
+}
 
 // ValidateUsername checks username format rules.
 func ValidateUsername(u string) error {
@@ -61,10 +122,25 @@ func ValidateEmail(e string) error {
 
 // HashPassword hashes a plaintext password with Argon2id in PHC string format.
 func HashPassword(password string) (string, error) {
-	return hashPasswordWithParams(password, argonMemory, argonTime, argonThreads, argonKeyLen)
+	return HashPasswordContext(context.Background(), password)
+}
+
+// HashPasswordContext hashes a plaintext password under the bounded Argon2id semaphore.
+func HashPasswordContext(ctx context.Context, password string) (string, error) {
+	return hashPasswordWithParamsContext(ctx, password, argonMemory, argonTime, argonThreads, argonKeyLen)
 }
 
 func hashPasswordWithParams(password string, memory, timeCost uint32, threads uint8, keyLen uint32) (string, error) {
+	return hashPasswordWithParamsContext(context.Background(), password, memory, timeCost, threads, keyLen)
+}
+
+func hashPasswordWithParamsContext(ctx context.Context, password string, memory, timeCost uint32, threads uint8, keyLen uint32) (string, error) {
+	release, err := acquireArgonSlot(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
@@ -76,51 +152,82 @@ func hashPasswordWithParams(password string, memory, timeCost uint32, threads ui
 		argon2.Version, memory, timeCost, threads, b64Salt, b64Hash), nil
 }
 
-// VerifyPassword verifies a plaintext password against a PHC-formatted Argon2id hash.
-func VerifyPassword(password, encoded string) bool {
+type parsedPHC struct {
+	memory   uint32
+	timeCost uint32
+	threads  uint8
+	salt     []byte
+	hash     []byte
+}
+
+func parseArgonPHC(encoded string) (parsedPHC, bool) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false
+		return parsedPHC{}, false
 	}
 	var version int
 	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
-		return false
+		return parsedPHC{}, false
 	}
-	var memory, timeCost uint32
-	var threads uint8
+	var p parsedPHC
 	for _, kv := range strings.Split(parts[3], ",") {
 		pair := strings.SplitN(kv, "=", 2)
 		if len(pair) != 2 {
-			return false
+			return parsedPHC{}, false
 		}
 		v, err := strconv.ParseUint(pair[1], 10, 32)
 		if err != nil {
-			return false
+			return parsedPHC{}, false
 		}
 		switch pair[0] {
 		case "m":
-			memory = uint32(v)
+			p.memory = uint32(v)
 		case "t":
-			timeCost = uint32(v)
+			p.timeCost = uint32(v)
 		case "p":
-			threads = uint8(v)
+			p.threads = uint8(v)
 		default:
-			return false
+			return parsedPHC{}, false
 		}
 	}
-	if memory == 0 || timeCost == 0 || threads == 0 {
-		return false
+	// Safety cap against maliciously crafted absurd PHC memory/time values.
+	if p.memory == 0 || p.memory > 256*1024 || p.timeCost == 0 || p.timeCost > 16 || p.threads == 0 || p.threads > 16 {
+		return parsedPHC{}, false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil || len(salt) == 0 {
-		return false
+		return parsedPHC{}, false
 	}
 	expectedHash, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil || len(expectedHash) == 0 {
-		return false
+		return parsedPHC{}, false
 	}
-	computed := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, uint32(len(expectedHash)))
-	return subtle.ConstantTimeCompare(computed, expectedHash) == 1
+	p.salt = salt
+	p.hash = expectedHash
+	return p, true
+}
+
+// VerifyPassword verifies a plaintext password against a PHC-formatted Argon2id hash.
+func VerifyPassword(password, encoded string) bool {
+	ok, err := VerifyPasswordContext(context.Background(), password, encoded)
+	return err == nil && ok
+}
+
+// VerifyPasswordContext verifies a plaintext password under the bounded Argon2id semaphore.
+// Supports both new 19 MiB hashes and legacy 64 MiB hashes seamlessly.
+func VerifyPasswordContext(ctx context.Context, password, encoded string) (bool, error) {
+	p, ok := parseArgonPHC(encoded)
+	if !ok {
+		return false, nil
+	}
+	release, err := acquireArgonSlot(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+
+	computed := argon2.IDKey([]byte(password), p.salt, p.timeCost, p.memory, p.threads, uint32(len(p.hash)))
+	return subtle.ConstantTimeCompare(computed, p.hash) == 1, nil
 }
 
 // GenerateSessionToken returns a high-entropy opaque cookie token and its SHA-256 hex digest.

@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sizheng/internal/cache"
 )
 
 var (
@@ -117,8 +120,10 @@ type EphemeralUploadResult struct {
 }
 
 // EphemeralService implements 60s burn-on-read 6-digit sync with multi-layer anti-abuse.
+// Supports both zero-dependency in-memory mode and distributed Redis Lua mode via cache.Cache.
 type EphemeralService struct {
-	cfg EphemeralConfig
+	cfg       EphemeralConfig
+	distCache *cache.Cache
 
 	mu           sync.Mutex
 	slots        map[string]memorySlot
@@ -129,6 +134,11 @@ type EphemeralService struct {
 	dlFails      map[string]failState
 	dlLocks      map[string]time.Time
 	globalMisses map[int64]int
+}
+
+// SetCache enables distributed Redis Lua atomic burn-on-read and rate limiting when c.Enabled() is true.
+func (s *EphemeralService) SetCache(c *cache.Cache) {
+	s.distCache = c
 }
 
 // NewEphemeralService initializes the in-memory ephemeral sync service.
@@ -277,8 +287,18 @@ func (s *EphemeralService) PurgeExpired() int {
 
 // Upload validates, sanitizes, compresses, and stores a payload behind a 6-digit burn-on-read code.
 func (s *EphemeralService) Upload(rawBody []byte, clientIP string) (*EphemeralUploadResult, *EphemeralError) {
+	return s.UploadContext(context.Background(), rawBody, clientIP)
+}
+
+// UploadContext validates, sanitizes, compresses, and stores a payload behind a 6-digit burn-on-read code,
+// using Redis SetNX + Lua rate limits when distributed cache is enabled.
+func (s *EphemeralService) UploadContext(ctx context.Context, rawBody []byte, clientIP string) (*EphemeralUploadResult, *EphemeralError) {
 	ipH := s.ipHash(clientIP)
 	now := s.cfg.Clock()
+
+	if s.distCache != nil && s.distCache.Enabled() {
+		return s.uploadRedis(ctx, rawBody, ipH, now)
+	}
 
 	if err := s.uploadGate(ipH, now); err != nil {
 		return nil, err
@@ -409,9 +429,18 @@ func (s *EphemeralService) uploadGate(ipH string, now time.Time) *EphemeralError
 
 // Download consumes a 6-digit sync code (burn-on-read) and returns the decompressed raw JSON payload.
 func (s *EphemeralService) Download(code string, clientIP string) (json.RawMessage, *EphemeralError) {
+	return s.DownloadContext(context.Background(), code, clientIP)
+}
+
+// DownloadContext consumes a 6-digit sync code (burn-on-read) using Redis Lua GET+DEL when enabled.
+func (s *EphemeralService) DownloadContext(ctx context.Context, code string, clientIP string) (json.RawMessage, *EphemeralError) {
 	code = strings.TrimSpace(code)
 	ipH := s.ipHash(clientIP)
 	now := s.cfg.Clock()
+
+	if s.distCache != nil && s.distCache.Enabled() {
+		return s.downloadRedis(ctx, code, ipH, now)
+	}
 
 	if err := s.downloadGate(ipH, now); err != nil {
 		return nil, err
@@ -648,6 +677,125 @@ func sanitizeEphemeralPayload(rawBytes []byte, maxRaw, maxCompressed int) ([]byt
 		return nil, 0, 0, 0, &EphemeralError{Status: 413, Code: "payload_too_large", Message: "压缩后进度体积仍超过 128 KiB 上限"}
 	}
 	return gzBytes, len(recordsMap), len(examSlice), len(notesMap), nil
+}
+
+func (s *EphemeralService) uploadRedis(ctx context.Context, rawBody []byte, ipH string, now time.Time) (*EphemeralUploadResult, *EphemeralError) {
+	if ok, retry := s.distCache.AllowRateLimit(ctx, "eph_upcd", ipH, 1, time.Duration(s.cfg.UploadMinIntervalSec)*time.Second); !ok {
+		return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: fmt.Sprintf("上传过于频繁，请 %d 秒后再试", retry), RetryAfterSec: retry}
+	}
+	if ok, retry := s.distCache.AllowRateLimit(ctx, "eph_upm", ipH, s.cfg.UploadLimitPerMin, time.Minute); !ok {
+		return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: fmt.Sprintf("1 分钟内上传次数已达上限，请 %d 秒后再试", retry), RetryAfterSec: retry}
+	}
+	if ok, retry := s.distCache.AllowRateLimit(ctx, "eph_uph", ipH, s.cfg.UploadLimitPerHour, time.Hour); !ok {
+		if retry > 300 {
+			retry = 300
+		}
+		return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: "1 小时内上传次数已达上限，请稍后再试", RetryAfterSec: retry}
+	}
+
+	gzBytes, recCount, examCount, noteCount, vErr := sanitizeEphemeralPayload(rawBody, s.cfg.MaxRawBytes, s.cfg.MaxCompressedBytes)
+	if vErr != nil {
+		return nil, vErr
+	}
+
+	ttl := time.Duration(s.cfg.TTLSec) * time.Second
+	var code string
+	for i := 0; i < 16; i++ {
+		cand := generateCandidateCode()
+		stored, err := s.distCache.PutEphemeral(ctx, cand, gzBytes, ttl)
+		if err != nil {
+			return nil, &EphemeralError{Status: 503, Code: "service_busy", Message: "临时同步服务繁忙，请稍后再试", RetryAfterSec: 10}
+		}
+		if stored {
+			code = cand
+			break
+		}
+	}
+	if code == "" {
+		return nil, &EphemeralError{Status: 503, Code: "service_busy", Message: "暂无法分配不重复同步码，请稍后再试", RetryAfterSec: 10}
+	}
+
+	return &EphemeralUploadResult{
+		Code:            code,
+		TTLSec:          s.cfg.TTLSec,
+		ExpiresAt:       now.Add(ttl).UnixMilli(),
+		RecordCount:     recCount,
+		ExamCount:       examCount,
+		NoteCount:       noteCount,
+		CompressedBytes: len(gzBytes),
+	}, nil
+}
+
+func (s *EphemeralService) downloadRedis(ctx context.Context, code, ipH string, now time.Time) (json.RawMessage, *EphemeralError) {
+	// Check distributed per-IP lockout first.
+	if rdb := s.distCache.Client(); rdb != nil {
+		lockKey := s.distCache.KeyPrefix() + "ephlock:" + ipH
+		if d, err := rdb.TTL(ctx, lockKey).Result(); err == nil && d > 0 {
+			sec := int(d.Seconds()) + 1
+			return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: fmt.Sprintf("操作过于频繁，请 %d 秒后再试", sec), RetryAfterSec: sec}
+		}
+		gKey := s.distCache.KeyPrefix() + fmt.Sprintf("cnt:eph_gmiss:%d", now.Unix()/60)
+		gMiss, _ := rdb.Get(ctx, gKey).Int()
+		if gMiss >= s.cfg.GlobalSprayHaltMissPerMin {
+			return nil, &EphemeralError{Status: 503, Code: "service_busy", Message: "同步校验防护已启动，请 15 秒后再试", RetryAfterSec: 15}
+		}
+		limit := s.cfg.DownloadLimitPerMin
+		if gMiss >= s.cfg.GlobalSprayWarnMissPerMin {
+			limit = 2
+		}
+		if ok, retry := s.distCache.AllowRateLimit(ctx, "eph_dlm", ipH, limit, time.Minute); !ok {
+			return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: fmt.Sprintf("请求过于频繁，请 %d 秒后再试", retry), RetryAfterSec: retry}
+		}
+	}
+
+	recordRedisMiss := func() int {
+		curMin := fmt.Sprintf("%d", now.Unix()/60)
+		gMiss, _, _ := s.distCache.IncrCounterWindow(ctx, "eph_gmiss", curMin, 2*time.Minute)
+		fails, _, _ := s.distCache.IncrCounterWindow(ctx, "eph_fails", ipH, 10*time.Minute)
+		strict := int(gMiss) >= s.cfg.GlobalSprayWarnMissPerMin
+		lockSec := lockDurationForFails(int(fails), strict)
+		if lockSec > 0 && s.distCache.Client() != nil {
+			lockKey := s.distCache.KeyPrefix() + "ephlock:" + ipH
+			_ = s.distCache.Client().Set(ctx, lockKey, "1", time.Duration(lockSec)*time.Second).Err()
+		}
+		return lockSec
+	}
+
+	if !codeRe.MatchString(code) {
+		lockSec := recordRedisMiss()
+		s.sleepMissJitter()
+		if lockSec > 0 {
+			return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: fmt.Sprintf("错误次数过多，请 %d 秒后再试", lockSec), RetryAfterSec: lockSec}
+		}
+		return nil, &EphemeralError{Status: 400, Code: "invalid_code", Message: "请输入 6 位数字同步码"}
+	}
+
+	gzBytes, found, err := s.distCache.TakeEphemeral(ctx, code)
+	if err != nil {
+		return nil, &EphemeralError{Status: 503, Code: "service_busy", Message: "同步服务暂不可用，请稍后再试", RetryAfterSec: 5}
+	}
+	if !found || len(gzBytes) == 0 {
+		lockSec := recordRedisMiss()
+		s.sleepMissJitter()
+		if lockSec > 0 {
+			return nil, &EphemeralError{Status: 429, Code: "rate_limited", Message: fmt.Sprintf("尝试次数过多，已触发临时冷却，请 %d 秒后再试", lockSec), RetryAfterSec: lockSec}
+		}
+		return nil, &EphemeralError{Status: 404, Code: "not_found", Message: "同步码不存在、已被接收或已过期失效"}
+	}
+	if rdb := s.distCache.Client(); rdb != nil {
+		_ = rdb.Del(ctx, s.distCache.KeyPrefix()+"cnt:eph_fails:"+ipH).Err()
+	}
+
+	gr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	if err != nil {
+		return nil, &EphemeralError{Status: 500, Code: "corrupt_payload", Message: "云端同步数据损坏，请发送端重新上传"}
+	}
+	defer gr.Close()
+	raw, err := io.ReadAll(io.LimitReader(gr, int64(s.cfg.MaxRawBytes)+1))
+	if err != nil || len(raw) > s.cfg.MaxRawBytes {
+		return nil, &EphemeralError{Status: 500, Code: "corrupt_payload", Message: "云端同步数据损坏，请发送端重新上传"}
+	}
+	return json.RawMessage(raw), nil
 }
 
 // ErrInvalidLegacyPayload indicates malformed legacy backup JSON.

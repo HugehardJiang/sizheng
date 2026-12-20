@@ -12,13 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // ControlHooks defines live in-memory cache refresh actions invoked by CLI commands.
 type ControlHooks struct {
-	ReloadAuth    func()
+	ReloadAuth    func(userID int64)
 	ReloadVault   func(ctx context.Context) error
 	ReloadPatches func(ctx context.Context) error
 }
@@ -63,7 +64,8 @@ func startControlServer(sockPath string, hooks ControlHooks) (*controlServer, er
 
 	mux.HandleFunc("POST /reload/auth", requireToken(func(w http.ResponseWriter, r *http.Request) {
 		if hooks.ReloadAuth != nil {
-			hooks.ReloadAuth()
+			uid, _ := strconv.ParseInt(r.URL.Query().Get("uid"), 10, 64)
+			hooks.ReloadAuth(uid)
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -90,7 +92,7 @@ func startControlServer(sockPath string, hooks ControlHooks) (*controlServer, er
 	}))
 	mux.HandleFunc("POST /reload/all", requireToken(func(w http.ResponseWriter, r *http.Request) {
 		if hooks.ReloadAuth != nil {
-			hooks.ReloadAuth()
+			hooks.ReloadAuth(0)
 		}
 		if hooks.ReloadVault != nil {
 			_ = hooks.ReloadVault(r.Context())

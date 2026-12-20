@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag version (e.g. v1.0.0)'
+        description: 'Release tag version (e.g. v1.1.0)'
         required: true
         type: string
 
@@ -18,6 +18,28 @@ jobs:
   release:
     name: Build, Verify & Publish GitHub Release
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: sizheng_ci_root_pw
+          MYSQL_DATABASE: sizheng_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -psizheng_ci_root_pw"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -58,7 +80,10 @@ jobs:
           test -f data/built/telemetry_catalog.json
           bash -n deploy/install.sh
 
-      - name: Run Go vet & race tests
+      - name: Run Go vet & race tests (SQLite + live MySQL 8.0 + Redis 7)
+        env:
+          TEST_MYSQL_DSN: "root:sizheng_ci_root_pw@tcp(127.0.0.1:3306)/sizheng_test"
+          TEST_REDIS_ADDR: "127.0.0.1:6379"
         run: |
           go vet ./...
           go test -race -count=1 ./cmd/... ./internal/...
@@ -118,9 +143,16 @@ jobs:
           body: |
             ## 🚀 Linux 一键安装 / 平滑升级
 
-            **直连安装：**
+            **单机零依赖安装（SQLite WAL + Zstd 压缩快照）：**
             ```bash
             curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash
+            ```
+
+            **生产级高并发安装（MySQL 5.7/8.0 + Redis）：**
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash -s -- \
+              --mysql-dsn "sizheng:YOUR_PW@tcp(127.0.0.1:3306)/sizheng" \
+              --redis-addr "127.0.0.1:6379"
             ```
 
             **国内加速镜像安装：**
@@ -128,7 +160,7 @@ jobs:
             curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash -s -- --mirror https://gh-proxy.com/
             ```
 
-            **已有安装一键升级（自动 SQLite 热备份，失败自动回滚）：**
+            **已有安装一键升级：**
             ```bash
             sudo sizheng update
             ```

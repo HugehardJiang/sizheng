@@ -11,8 +11,30 @@ permissions:
 
 jobs:
   go-test:
-    name: Go Vet & Race Tests
+    name: Go Vet & Race Tests (SQLite + MySQL 8.0 + Redis 7)
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: sizheng_ci_root_pw
+          MYSQL_DATABASE: sizheng_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -psizheng_ci_root_pw"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,7 +54,10 @@ jobs:
       - name: Go vet
         run: go vet ./...
 
-      - name: Go test with race detector
+      - name: Go test with race detector (SQLite + live MySQL 8.0 + Redis 7)
+        env:
+          TEST_MYSQL_DSN: "root:sizheng_ci_root_pw@tcp(127.0.0.1:3306)/sizheng_test"
+          TEST_REDIS_ADDR: "127.0.0.1:6379"
         run: go test -race -count=1 ./cmd/... ./internal/...
 
       - name: Build static Linux binary smoke check

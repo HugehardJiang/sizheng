@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sizheng/internal/store"
@@ -17,6 +20,7 @@ const (
 	maxNotesPerDelta   = 80
 	maxPrefsPerDelta   = 20
 	maxStoredExams     = 200
+	maxAnsweredCache   = 4096
 )
 
 // DeltaRequest is the request payload for POST /api/v1/sync/delta.
@@ -44,149 +48,222 @@ type DeltaResponse struct {
 	Deltas       DeltaBundle `json:"deltas"`
 }
 
-// DeltaService executes deterministic CRDT merges in SQLite WAL transactions.
+// DeltaService executes deterministic CRDT merges in SQLite WAL or MySQL 5.7/8.0
+// using Zstd-compressed per-(user, course) snapshots for 40x storage reduction.
 type DeltaService struct {
 	store *store.Store
+
+	ansMu    sync.RWMutex
+	ansCache map[string]map[string]struct{} // "<uid>:<courseID>" -> set of answered qids
 }
 
 // NewDeltaService creates a DeltaService backed by Store.
 func NewDeltaService(st *store.Store) *DeltaService {
-	return &DeltaService{store: st}
+	return &DeltaService{
+		store:    st,
+		ansCache: make(map[string]map[string]struct{}),
+	}
 }
 
-// SyncDelta merges incoming dirty records/exams/notes/prefs in one SQLite write transaction
-// and returns the new ackSeq plus all remote deltas newer than req.LastSyncSeq.
+func answeredCacheKey(userID int64, courseID string) string {
+	return strconv.FormatInt(userID, 10) + ":" + courseID
+}
+
+func (s *DeltaService) putAnsweredCache(userID int64, courseID string, records map[string]DeltaRecord) {
+	set := make(map[string]struct{}, len(records))
+	for qid, r := range records {
+		if r.Attempts > 0 {
+			set[qid] = struct{}{}
+		}
+	}
+	key := answeredCacheKey(userID, courseID)
+	s.ansMu.Lock()
+	if len(s.ansCache) >= maxAnsweredCache {
+		// Simple bounded eviction
+		excess := len(s.ansCache) - maxAnsweredCache/2
+		for k := range s.ansCache {
+			delete(s.ansCache, k)
+			excess--
+			if excess <= 0 {
+				break
+			}
+		}
+	}
+	s.ansCache[key] = set
+	s.ansMu.Unlock()
+}
+
+func (s *DeltaService) invalidateAnsweredCache(userID int64, courseID string) {
+	s.ansMu.Lock()
+	delete(s.ansCache, answeredCacheKey(userID, courseID))
+	s.ansMu.Unlock()
+}
+
+// HasAnswered checks whether userID has answered questionID (attempts > 0) for community answer-gating.
+// Uses an in-memory bounded cache backed by Zstd user_course_snapshots with transparent v1.0.0 fallback.
+func (s *DeltaService) HasAnswered(ctx context.Context, userID int64, courseID, questionID string) (bool, error) {
+	courseID = strings.TrimSpace(strings.ToLower(courseID))
+	questionID = strings.TrimSpace(questionID)
+	if courseID == "" && strings.Contains(questionID, ":") {
+		courseID = strings.ToLower(strings.SplitN(questionID, ":", 2)[0])
+	}
+	if userID <= 0 || courseID == "" || questionID == "" {
+		return false, nil
+	}
+	canonQID := CanonicalizeID(courseID, questionID)
+
+	key := answeredCacheKey(userID, courseID)
+	s.ansMu.RLock()
+	if set, ok := s.ansCache[key]; ok {
+		_, hit := set[canonQID]
+		if !hit && canonQID != questionID {
+			_, hit = set[questionID]
+		}
+		s.ansMu.RUnlock()
+		return hit, nil
+	}
+	s.ansMu.RUnlock()
+
+	var blob []byte
+	err := s.store.ReadDB.QueryRowContext(ctx, `
+		SELECT records_zstd FROM user_course_snapshots
+		WHERE user_id = ? AND course_id = ?
+	`, userID, courseID).Scan(&blob)
+	if err == nil {
+		recMap, decErr := DecodeCourseSnapshot(courseID, blob)
+		if decErr != nil {
+			return false, decErr
+		}
+		s.putAnsweredCache(userID, courseID, recMap)
+		if r, ok := recMap[canonQID]; ok && r.Attempts > 0 {
+			return true, nil
+		}
+		if canonQID != questionID {
+			if r, ok := recMap[questionID]; ok && r.Attempts > 0 {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+
+	// Transparent v1.0.0 fallback to legacy user_question_records table.
+	var answered int
+	err = s.store.ReadDB.QueryRowContext(ctx, `
+		SELECT 1 FROM user_question_records
+		WHERE user_id = ? AND question_id = ? AND attempts > 0
+		LIMIT 1
+	`, userID, canonQID).Scan(&answered)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SyncDelta merges incoming dirty records/exams/notes/prefs in one write transaction
+// using Zstd-compressed user_course_snapshots and returns ackSeq + remote deltas.
 func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaRequest) (*DeltaResponse, error) {
 	if len(req.Records) > maxRecordsPerDelta || len(req.Exams) > maxExamsPerDelta ||
 		len(req.Notes) > maxNotesPerDelta || len(req.Prefs) > maxPrefsPerDelta {
 		return nil, errors.New("单次同步条目数超出上限")
 	}
 
+	// Group incoming dirty records by courseId for single-row snapshot updates per course.
+	byCourse := make(map[string][]DeltaRecord)
+	courseOrder := make([]string, 0, 2)
+	for _, in := range req.Records {
+		courseID := strings.TrimSpace(strings.ToLower(in.CourseID))
+		qid := strings.TrimSpace(in.QuestionID)
+		if courseID == "" || qid == "" || len(courseID) > 32 || len(qid) > 128 {
+			continue
+		}
+		in.CourseID = courseID
+		in.QuestionID = CanonicalizeID(courseID, qid)
+		if in.LastResult != "" && in.LastResult != "correct" && in.LastResult != "wrong" {
+			in.LastResult = "correct"
+		}
+		in.EbbinghausStage = clampInt(in.EbbinghausStage, 0, 12)
+		if in.Attempts < 0 {
+			in.Attempts = 0
+		}
+		if in.CorrectCount < 0 {
+			in.CorrectCount = 0
+		}
+		if in.WrongCount < 0 {
+			in.WrongCount = 0
+		}
+		if _, exists := byCourse[courseID]; !exists {
+			courseOrder = append(courseOrder, courseID)
+		}
+		byCourse[courseID] = append(byCourse[courseID], in)
+	}
+	sort.Strings(courseOrder)
+
 	var startSeq int64
 	var ackSeq int64
 	mergedRecordsBack := make([]DeltaRecord, 0)
 	mergedNotesBack := make([]DeltaNote, 0)
 	mergedPrefsBack := make([]DeltaPref, 0)
+	updatedSnapshots := make(map[string]map[string]DeltaRecord, len(courseOrder))
+	isMySQL := s.store.IsMySQL()
+	nowMs := time.Now().UnixMilli()
 
 	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT sync_seq FROM users WHERE id = ?`, userID).Scan(&startSeq); err != nil {
+		userSeqQ := `SELECT sync_seq FROM users WHERE id = ?`
+		if isMySQL {
+			userSeqQ += ` FOR UPDATE`
+		}
+		if err := tx.QueryRowContext(ctx, userSeqQ, userID).Scan(&startSeq); err != nil {
 			return err
 		}
 		seq := startSeq
 
-		// 1. Merge question records deterministically.
-		for _, in := range req.Records {
-			courseID := strings.TrimSpace(in.CourseID)
-			qid := strings.TrimSpace(in.QuestionID)
-			if courseID == "" || qid == "" || len(courseID) > 32 || len(qid) > 128 {
-				continue
-			}
-			in.CourseID = courseID
-			in.QuestionID = CanonicalizeID(courseID, qid)
-			if in.LastResult != "" && in.LastResult != "correct" && in.LastResult != "wrong" {
-				in.LastResult = "correct"
-			}
-			in.EbbinghausStage = clampInt(in.EbbinghausStage, 0, 12)
-			if in.Attempts < 0 {
-				in.Attempts = 0
-			}
-			if in.CorrectCount < 0 {
-				in.CorrectCount = 0
-			}
-			if in.WrongCount < 0 {
-				in.WrongCount = 0
-			}
-
-			var existing DeltaRecord
-			var inWrongInt, bmInt int
-			var nextRev, lastCorr, lastWrong sql.NullInt64
-			var lastDur sql.NullFloat64
-			err := tx.QueryRowContext(ctx, `
-				SELECT attempts, correct_count, wrong_count, consecutive_correct,
-				       in_wrong_book, bookmarked, ebbinghaus_stage, next_review_at_ms,
-				       last_attempt_at_ms, last_correct_at_ms, last_wrong_at_ms,
-				       bookmark_updated_at_ms, last_result, last_duration_sec, sync_seq
-				FROM user_question_records
-				WHERE user_id = ? AND course_id = ? AND question_id = ?
-			`, userID, in.CourseID, in.QuestionID).Scan(
-				&existing.Attempts, &existing.CorrectCount, &existing.WrongCount, &existing.ConsecutiveCorrect,
-				&inWrongInt, &bmInt, &existing.EbbinghausStage, &nextRev,
-				&existing.LastAttemptAt, &lastCorr, &lastWrong,
-				&existing.BookmarkUpdatedAt, &existing.LastResult, &lastDur, &existing.SyncSeq,
-			)
-			hasExisting := err == nil
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// 1. Merge question records per course into Zstd-compressed user_course_snapshots.
+		for _, courseID := range courseOrder {
+			incomingList := byCourse[courseID]
+			recMap, migrated, err := s.loadCourseRecordsTx(ctx, tx, userID, courseID, isMySQL)
+			if err != nil {
 				return err
 			}
 
-			merged := in
-			serverWon := false
-			if hasExisting {
-				existing.CourseID = in.CourseID
-				existing.QuestionID = in.QuestionID
-				existing.InWrongBook = inWrongInt != 0
-				existing.Bookmarked = bmInt != 0
-				if nextRev.Valid {
-					v := nextRev.Int64
-					existing.NextReviewAt = &v
+			for _, in := range incomingList {
+				existing, hasExisting := recMap[in.QuestionID]
+				merged := in
+				serverWon := false
+				if hasExisting {
+					merged, serverWon = mergeQuestionRecord(existing, in)
 				}
-				if lastCorr.Valid {
-					v := lastCorr.Int64
-					existing.LastCorrectAt = &v
+				seq++
+				merged.SyncSeq = seq
+				recMap[merged.QuestionID] = merged
+				if serverWon {
+					mergedRecordsBack = append(mergedRecordsBack, merged)
 				}
-				if lastWrong.Valid {
-					v := lastWrong.Int64
-					existing.LastWrongAt = &v
-				}
-				if lastDur.Valid {
-					v := lastDur.Float64
-					existing.LastDurationSec = &v
-				}
-				merged, serverWon = mergeQuestionRecord(existing, in)
 			}
 
-			seq++
-			merged.SyncSeq = seq
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO user_question_records (
-					user_id, course_id, question_id, attempts, correct_count, wrong_count,
-					consecutive_correct, in_wrong_book, bookmarked, ebbinghaus_stage,
-					next_review_at_ms, last_attempt_at_ms, last_correct_at_ms, last_wrong_at_ms,
-					bookmark_updated_at_ms, last_result, last_duration_sec, sync_seq
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(user_id, course_id, question_id) DO UPDATE SET
-					attempts = excluded.attempts,
-					correct_count = excluded.correct_count,
-					wrong_count = excluded.wrong_count,
-					consecutive_correct = excluded.consecutive_correct,
-					in_wrong_book = excluded.in_wrong_book,
-					bookmarked = excluded.bookmarked,
-					ebbinghaus_stage = excluded.ebbinghaus_stage,
-					next_review_at_ms = excluded.next_review_at_ms,
-					last_attempt_at_ms = excluded.last_attempt_at_ms,
-					last_correct_at_ms = excluded.last_correct_at_ms,
-					last_wrong_at_ms = excluded.last_wrong_at_ms,
-					bookmark_updated_at_ms = excluded.bookmark_updated_at_ms,
-					last_result = excluded.last_result,
-					last_duration_sec = excluded.last_duration_sec,
-					sync_seq = excluded.sync_seq
-			`,
-				userID, merged.CourseID, merged.QuestionID,
-				merged.Attempts, merged.CorrectCount, merged.WrongCount,
-				merged.ConsecutiveCorrect, boolToInt(merged.InWrongBook), boolToInt(merged.Bookmarked),
-				merged.EbbinghausStage, nullableInt64(merged.NextReviewAt),
-				merged.LastAttemptAt, nullableInt64(merged.LastCorrectAt), nullableInt64(merged.LastWrongAt),
-				merged.BookmarkUpdatedAt, merged.LastResult, floatOrZero(merged.LastDurationSec), merged.SyncSeq,
-			); err != nil {
+			blob, err := EncodeCourseSnapshot(recMap)
+			if err != nil {
 				return err
 			}
-			if serverWon {
-				mergedRecordsBack = append(mergedRecordsBack, merged)
+			answeredCnt := countAnsweredRecords(recMap)
+			if err := s.upsertCourseSnapshotTx(ctx, tx, userID, courseID, blob, answeredCnt, seq, nowMs, isMySQL); err != nil {
+				return err
 			}
+			if migrated {
+				// Clean up migrated legacy rows for this (user, course) so disk shrinks cleanly.
+				_, _ = tx.ExecContext(ctx, `DELETE FROM user_question_records WHERE user_id = ? AND course_id = ?`, userID, courseID)
+			}
+			updatedSnapshots[courseID] = recMap
 		}
 
 		// 2. Add-only set union for mock exams (keep newest 200 per user).
 		insertedExam := false
+		examInsertSQL := `INSERT OR IGNORE INTO user_exam_records (user_id, exam_id, course_id, payload_json, score, created_at_ms, sync_seq) VALUES (?, ?, ?, ?, ?, ?, ?)`
+		if isMySQL {
+			examInsertSQL = `INSERT IGNORE INTO user_exam_records (user_id, exam_id, course_id, payload_json, score, created_at_ms, sync_seq) VALUES (?, ?, ?, ?, ?, ?, ?)`
+		}
 		for _, ex := range req.Exams {
 			examID := strings.TrimSpace(ex.ExamID)
 			courseID := strings.TrimSpace(ex.CourseID)
@@ -197,10 +274,7 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 				continue
 			}
 			seq++
-			res, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO user_exam_records (user_id, exam_id, course_id, payload_json, score, created_at_ms, sync_seq)
-				VALUES (?, ?, ?, ?, ?, ?, ?)
-			`, userID, examID, courseID, string(ex.Payload), ex.Score, ex.CreatedAt, seq)
+			res, err := tx.ExecContext(ctx, examInsertSQL, userID, examID, courseID, string(ex.Payload), ex.Score, ex.CreatedAt, seq)
 			if err != nil {
 				return err
 			}
@@ -211,13 +285,16 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			}
 		}
 		if insertedExam {
+			// Derived-table subquery wrapper is required by MySQL 5.7/8.0 (avoids Error 1093) and valid in SQLite!
 			_, err := tx.ExecContext(ctx, `
 				DELETE FROM user_exam_records
 				WHERE user_id = ? AND exam_id NOT IN (
-					SELECT exam_id FROM user_exam_records
-					WHERE user_id = ?
-					ORDER BY created_at_ms DESC
-					LIMIT ?
+					SELECT exam_id FROM (
+						SELECT exam_id FROM user_exam_records
+						WHERE user_id = ?
+						ORDER BY created_at_ms DESC
+						LIMIT ?
+					) AS keep_exams
 				)
 			`, userID, userID, maxStoredExams)
 			if err != nil {
@@ -226,6 +303,26 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 		}
 
 		// 3. LWW merge for custom notes by updated_at_ms.
+		noteUpsertSQL := `
+			INSERT INTO user_custom_notes (user_id, course_id, section_id, note_json, deleted, updated_at_ms, sync_seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(user_id, course_id, section_id) DO UPDATE SET
+				note_json = excluded.note_json,
+				deleted = excluded.deleted,
+				updated_at_ms = excluded.updated_at_ms,
+				sync_seq = excluded.sync_seq
+		`
+		if isMySQL {
+			noteUpsertSQL = `
+				INSERT INTO user_custom_notes (user_id, course_id, section_id, note_json, deleted, updated_at_ms, sync_seq)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON DUPLICATE KEY UPDATE
+					note_json = VALUES(note_json),
+					deleted = VALUES(deleted),
+					updated_at_ms = VALUES(updated_at_ms),
+					sync_seq = VALUES(sync_seq)
+			`
+		}
 		for _, n := range req.Notes {
 			courseID := strings.TrimSpace(n.CourseID)
 			secID := strings.TrimSpace(n.SectionID)
@@ -263,20 +360,30 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			}
 
 			seq++
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO user_custom_notes (user_id, course_id, section_id, note_json, deleted, updated_at_ms, sync_seq)
-				VALUES (?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(user_id, course_id, section_id) DO UPDATE SET
-					note_json = excluded.note_json,
-					deleted = excluded.deleted,
-					updated_at_ms = excluded.updated_at_ms,
-					sync_seq = excluded.sync_seq
-			`, userID, courseID, secID, string(n.Note), boolToInt(n.Deleted), n.UpdatedAt, seq); err != nil {
+			if _, err := tx.ExecContext(ctx, noteUpsertSQL, userID, courseID, secID, string(n.Note), boolToInt(n.Deleted), n.UpdatedAt, seq); err != nil {
 				return err
 			}
 		}
 
 		// 4. LWW merge for course/global prefs by updated_at_ms.
+		prefUpsertSQL := `
+			INSERT INTO user_course_prefs (user_id, course_id, prefs_json, updated_at_ms, sync_seq)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(user_id, course_id) DO UPDATE SET
+				prefs_json = excluded.prefs_json,
+				updated_at_ms = excluded.updated_at_ms,
+				sync_seq = excluded.sync_seq
+		`
+		if isMySQL {
+			prefUpsertSQL = `
+				INSERT INTO user_course_prefs (user_id, course_id, prefs_json, updated_at_ms, sync_seq)
+				VALUES (?, ?, ?, ?, ?)
+				ON DUPLICATE KEY UPDATE
+					prefs_json = VALUES(prefs_json),
+					updated_at_ms = VALUES(updated_at_ms),
+					sync_seq = VALUES(sync_seq)
+			`
+		}
 		for _, p := range req.Prefs {
 			courseID := strings.TrimSpace(p.CourseID)
 			if courseID == "" || len(courseID) > 32 || len(p.Prefs) == 0 || len(p.Prefs) > 32*1024 {
@@ -305,22 +412,15 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			}
 
 			seq++
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO user_course_prefs (user_id, course_id, prefs_json, updated_at_ms, sync_seq)
-				VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT(user_id, course_id) DO UPDATE SET
-					prefs_json = excluded.prefs_json,
-					updated_at_ms = excluded.updated_at_ms,
-					sync_seq = excluded.sync_seq
-			`, userID, courseID, string(p.Prefs), p.UpdatedAt, seq); err != nil {
+			if _, err := tx.ExecContext(ctx, prefUpsertSQL, userID, courseID, string(p.Prefs), p.UpdatedAt, seq); err != nil {
 				return err
 			}
 		}
 
 		if seq != startSeq {
-			// Promote trust_level to at least 1 once user has >= 30 answered questions.
+			// Compute answered count from compact user_course_snapshots (O(courses), never scans per-question rows).
 			var answeredCount int
-			_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_question_records WHERE user_id = ? AND attempts > 0`, userID).Scan(&answeredCount)
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(record_count), 0) FROM user_course_snapshots WHERE user_id = ?`, userID).Scan(&answeredCount)
 			minTrust := 0
 			if answeredCount >= 30 {
 				minTrust = 1
@@ -331,7 +431,7 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 				    trust_level = CASE WHEN trust_level < ? THEN ? ELSE trust_level END,
 				    updated_at_ms = ?
 				WHERE id = ?
-			`, seq, minTrust, minTrust, time.Now().UnixMilli(), userID); err != nil {
+			`, seq, minTrust, minTrust, nowMs, userID); err != nil {
 				return err
 			}
 		}
@@ -342,7 +442,12 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 		return nil, err
 	}
 
-	// Fetch remote deltas in (req.LastSyncSeq, startSeq] from ReadDB.
+	// Update in-memory HasAnswered cache after commit.
+	for cid, recMap := range updatedSnapshots {
+		s.putAnsweredCache(userID, cid, recMap)
+	}
+
+	// Fetch remote deltas in (req.LastSyncSeq, startSeq] from ReadDB (with transparent legacy v1.0.0 migration if needed).
 	deltas, err := s.fetchRemoteDeltas(ctx, userID, req.LastSyncSeq, startSeq)
 	if err != nil {
 		return nil, err
@@ -357,6 +462,120 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 		ServerTimeMs: time.Now().UnixMilli(),
 		Deltas:       deltas,
 	}, nil
+}
+
+func (s *DeltaService) loadCourseRecordsTx(ctx context.Context, tx *sql.Tx, userID int64, courseID string, isMySQL bool) (map[string]DeltaRecord, bool, error) {
+	q := `SELECT records_zstd FROM user_course_snapshots WHERE user_id = ? AND course_id = ?`
+	if isMySQL {
+		q += ` FOR UPDATE`
+	}
+	var blob []byte
+	err := tx.QueryRowContext(ctx, q, userID, courseID).Scan(&blob)
+	if err == nil {
+		recMap, decErr := DecodeCourseSnapshot(courseID, blob)
+		return recMap, false, decErr
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, err
+	}
+
+	// Transparent v1.0.0 auto-migration: read any legacy rows from user_question_records.
+	recMap, err := loadLegacyCourseRows(ctx, tx, userID, courseID)
+	if err != nil {
+		return nil, false, err
+	}
+	return recMap, len(recMap) > 0, nil
+}
+
+type queryContexter interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func loadLegacyCourseRows(ctx context.Context, q queryContexter, userID int64, courseID string) (map[string]DeltaRecord, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT question_id, attempts, correct_count, wrong_count,
+		       consecutive_correct, in_wrong_book, bookmarked, ebbinghaus_stage,
+		       next_review_at_ms, last_attempt_at_ms, last_correct_at_ms, last_wrong_at_ms,
+		       bookmark_updated_at_ms, last_result, last_duration_sec, sync_seq
+		FROM user_question_records
+		WHERE user_id = ? AND course_id = ?
+	`, userID, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]DeltaRecord)
+	for rows.Next() {
+		var r DeltaRecord
+		r.CourseID = courseID
+		var inWrong, bm int
+		var nextRev, lastCorr, lastWrong sql.NullInt64
+		var lastDur sql.NullFloat64
+		if err := rows.Scan(
+			&r.QuestionID, &r.Attempts, &r.CorrectCount, &r.WrongCount,
+			&r.ConsecutiveCorrect, &inWrong, &bm, &r.EbbinghausStage,
+			&nextRev, &r.LastAttemptAt, &lastCorr, &lastWrong,
+			&r.BookmarkUpdatedAt, &r.LastResult, &lastDur, &r.SyncSeq,
+		); err != nil {
+			return nil, err
+		}
+		r.InWrongBook = inWrong != 0
+		r.Bookmarked = bm != 0
+		if nextRev.Valid {
+			v := nextRev.Int64
+			r.NextReviewAt = &v
+		}
+		if lastCorr.Valid {
+			v := lastCorr.Int64
+			r.LastCorrectAt = &v
+		}
+		if lastWrong.Valid {
+			v := lastWrong.Int64
+			r.LastWrongAt = &v
+		}
+		if lastDur.Valid && lastDur.Float64 > 0 {
+			v := lastDur.Float64
+			r.LastDurationSec = &v
+		}
+		out[r.QuestionID] = r
+	}
+	return out, rows.Err()
+}
+
+func (s *DeltaService) upsertCourseSnapshotTx(ctx context.Context, tx *sql.Tx, userID int64, courseID string, blob []byte, recordCount int, syncSeq, updatedAtMs int64, isMySQL bool) error {
+	if isMySQL {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO user_course_snapshots (user_id, course_id, records_zstd, record_count, sync_seq, updated_at_ms)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE
+				records_zstd = VALUES(records_zstd),
+				record_count = VALUES(record_count),
+				sync_seq = VALUES(sync_seq),
+				updated_at_ms = VALUES(updated_at_ms)
+		`, userID, courseID, blob, recordCount, syncSeq, updatedAtMs)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO user_course_snapshots (user_id, course_id, records_zstd, record_count, sync_seq, updated_at_ms)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, course_id) DO UPDATE SET
+			records_zstd = excluded.records_zstd,
+			record_count = excluded.record_count,
+			sync_seq = excluded.sync_seq,
+			updated_at_ms = excluded.updated_at_ms
+	`, userID, courseID, blob, recordCount, syncSeq, updatedAtMs)
+	return err
+}
+
+func countAnsweredRecords(m map[string]DeltaRecord) int {
+	cnt := 0
+	for _, r := range m {
+		if r.Attempts > 0 {
+			cnt++
+		}
+	}
+	return cnt
 }
 
 // mergeQuestionRecord performs deterministic commutative merge of two records for the same question.
@@ -431,58 +650,72 @@ func (s *DeltaService) fetchRemoteDeltas(ctx context.Context, userID, sinceSeq, 
 		return bundle, nil
 	}
 
-	// Records
-	rRows, err := s.store.ReadDB.QueryContext(ctx, `
-		SELECT course_id, question_id, attempts, correct_count, wrong_count,
-		       consecutive_correct, in_wrong_book, bookmarked, ebbinghaus_stage,
-		       next_review_at_ms, last_attempt_at_ms, last_correct_at_ms, last_wrong_at_ms,
-		       bookmark_updated_at_ms, last_result, last_duration_sec, sync_seq
-		FROM user_question_records
-		WHERE user_id = ? AND sync_seq > ? AND sync_seq <= ?
-		ORDER BY sync_seq ASC
-	`, userID, sinceSeq, upToSeq)
+	// 1. Records from Zstd-compressed user_course_snapshots (only courses whose snapshot sync_seq > sinceSeq).
+	seenCourses := make(map[string]bool)
+	sRows, err := s.store.ReadDB.QueryContext(ctx, `
+		SELECT course_id, records_zstd
+		FROM user_course_snapshots
+		WHERE user_id = ? AND sync_seq > ?
+	`, userID, sinceSeq)
 	if err != nil {
 		return bundle, err
 	}
-	defer rRows.Close()
-	for rRows.Next() {
-		var r DeltaRecord
-		var inWrong, bm int
-		var nextRev, lastCorr, lastWrong sql.NullInt64
-		var lastDur sql.NullFloat64
-		if err := rRows.Scan(
-			&r.CourseID, &r.QuestionID, &r.Attempts, &r.CorrectCount, &r.WrongCount,
-			&r.ConsecutiveCorrect, &inWrong, &bm, &r.EbbinghausStage,
-			&nextRev, &r.LastAttemptAt, &lastCorr, &lastWrong,
-			&r.BookmarkUpdatedAt, &r.LastResult, &lastDur, &r.SyncSeq,
-		); err != nil {
+	defer sRows.Close()
+	for sRows.Next() {
+		var courseID string
+		var blob []byte
+		if err := sRows.Scan(&courseID, &blob); err != nil {
 			return bundle, err
 		}
-		r.InWrongBook = inWrong != 0
-		r.Bookmarked = bm != 0
-		if nextRev.Valid {
-			v := nextRev.Int64
-			r.NextReviewAt = &v
+		seenCourses[courseID] = true
+		recMap, err := DecodeCourseSnapshot(courseID, blob)
+		if err != nil {
+			return bundle, err
 		}
-		if lastCorr.Valid {
-			v := lastCorr.Int64
-			r.LastCorrectAt = &v
+		for _, r := range recMap {
+			if r.SyncSeq > sinceSeq && r.SyncSeq <= upToSeq {
+				bundle.Records = append(bundle.Records, r)
+			}
 		}
-		if lastWrong.Valid {
-			v := lastWrong.Int64
-			r.LastWrongAt = &v
-		}
-		if lastDur.Valid && lastDur.Float64 > 0 {
-			v := lastDur.Float64
-			r.LastDurationSec = &v
-		}
-		bundle.Records = append(bundle.Records, r)
 	}
-	if err := rRows.Err(); err != nil {
+	if err := sRows.Err(); err != nil {
 		return bundle, err
 	}
 
-	// Exams
+	// Transparent v1.0.0 fallback: if user still has un-migrated rows in user_question_records, return & auto-migrate them!
+	lRows, err := s.store.ReadDB.QueryContext(ctx, `
+		SELECT DISTINCT course_id FROM user_question_records
+		WHERE user_id = ? AND sync_seq > ? AND sync_seq <= ?
+	`, userID, sinceSeq, upToSeq)
+	if err == nil {
+		var legacyCourses []string
+		for lRows.Next() {
+			var cid string
+			if err := lRows.Scan(&cid); err == nil && cid != "" && !seenCourses[cid] {
+				legacyCourses = append(legacyCourses, cid)
+			}
+		}
+		_ = lRows.Close()
+		for _, cid := range legacyCourses {
+			recMap, err := loadLegacyCourseRows(ctx, s.store.ReadDB, userID, cid)
+			if err != nil {
+				return bundle, err
+			}
+			for _, r := range recMap {
+				if r.SyncSeq > sinceSeq && r.SyncSeq <= upToSeq {
+					bundle.Records = append(bundle.Records, r)
+				}
+			}
+			// Lazily migrate legacy course into user_course_snapshots in background-safe write tx.
+			_ = s.migrateLegacyCourseSnapshot(ctx, userID, cid, recMap)
+		}
+	}
+
+	sort.Slice(bundle.Records, func(i, j int) bool {
+		return bundle.Records[i].SyncSeq < bundle.Records[j].SyncSeq
+	})
+
+	// 2. Exams
 	eRows, err := s.store.ReadDB.QueryContext(ctx, `
 		SELECT exam_id, course_id, payload_json, score, created_at_ms, sync_seq
 		FROM user_exam_records
@@ -506,7 +739,7 @@ func (s *DeltaService) fetchRemoteDeltas(ctx context.Context, userID, sinceSeq, 
 		return bundle, err
 	}
 
-	// Notes
+	// 3. Notes
 	nRows, err := s.store.ReadDB.QueryContext(ctx, `
 		SELECT course_id, section_id, note_json, deleted, updated_at_ms, sync_seq
 		FROM user_custom_notes
@@ -532,7 +765,7 @@ func (s *DeltaService) fetchRemoteDeltas(ctx context.Context, userID, sinceSeq, 
 		return bundle, err
 	}
 
-	// Prefs
+	// 4. Prefs
 	pRows, err := s.store.ReadDB.QueryContext(ctx, `
 		SELECT course_id, prefs_json, updated_at_ms, sync_seq
 		FROM user_course_prefs
@@ -553,6 +786,39 @@ func (s *DeltaService) fetchRemoteDeltas(ctx context.Context, userID, sinceSeq, 
 		bundle.Prefs = append(bundle.Prefs, p)
 	}
 	return bundle, pRows.Err()
+}
+
+func (s *DeltaService) migrateLegacyCourseSnapshot(ctx context.Context, userID int64, courseID string, recMap map[string]DeltaRecord) error {
+	if len(recMap) == 0 {
+		return nil
+	}
+	var maxSeq int64
+	for _, r := range recMap {
+		if r.SyncSeq > maxSeq {
+			maxSeq = r.SyncSeq
+		}
+	}
+	blob, err := EncodeCourseSnapshot(recMap)
+	if err != nil {
+		return err
+	}
+	answeredCnt := countAnsweredRecords(recMap)
+	isMySQL := s.store.IsMySQL()
+	err = s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM user_course_snapshots WHERE user_id = ? AND course_id = ?`, userID, courseID).Scan(&exists); err == nil {
+			return nil
+		}
+		if err := s.upsertCourseSnapshotTx(ctx, tx, userID, courseID, blob, answeredCnt, maxSeq, time.Now().UnixMilli(), isMySQL); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM user_question_records WHERE user_id = ? AND course_id = ?`, userID, courseID)
+		return err
+	})
+	if err == nil {
+		s.putAnsweredCache(userID, courseID, recMap)
+	}
+	return err
 }
 
 func appendUniqueRecords(base, extra []DeltaRecord) []DeltaRecord {
@@ -619,18 +885,4 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-func nullableInt64(p *int64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-func floatOrZero(p *float64) float64 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }

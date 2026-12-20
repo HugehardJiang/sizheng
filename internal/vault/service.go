@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
 )
@@ -62,12 +63,18 @@ type UnlockResult struct {
 
 // Service manages Envelope DEK storage and dynamic admin-managed vault passcodes.
 type Service struct {
-	store    *store.Store
-	hmacKey  []byte
-	unlockRL *httpx.SlidingWindowLimiter
+	store     *store.Store
+	distCache *cache.Cache
+	hmacKey   []byte
+	unlockRL  *httpx.SlidingWindowLimiter
 
 	mu   sync.RWMutex
 	keys map[string]string // courseID -> rawKeyB64
+}
+
+// SetCache attaches an optional distributed Redis/Memory Cache for rate limits and Pub/Sub reload broadcasts.
+func (s *Service) SetCache(c *cache.Cache) {
+	s.distCache = c
 }
 
 // NewService initializes the Vault service, loading or creating the persistent HMAC secret and loading vault_keys.
@@ -86,12 +93,8 @@ func NewService(ctx context.Context, st *store.Store, envSecret string) (*Servic
 				return nil, fmt.Errorf("vault: generate secret: %w", err)
 			}
 			secret = hex.EncodeToString(buf)
-			// Persist atomically with INSERT OR IGNORE so concurrent CLI/server calls converge on one secret.
-			_, err = st.WriteDB.ExecContext(ctx, `
-				INSERT OR IGNORE INTO app_settings (key, value, updated_at_ms)
-				VALUES (?, ?, ?)
-			`, settingVaultHMACSecret, secret, time.Now().UnixMilli())
-			if err != nil {
+			// Persist atomically so concurrent CLI/server calls converge on one secret (SQLite + MySQL compatible).
+			if err := st.InsertSettingIfAbsent(ctx, settingVaultHMACSecret, secret); err != nil {
 				return nil, err
 			}
 			secret, err = st.GetSetting(ctx, settingVaultHMACSecret, secret)
@@ -133,6 +136,24 @@ func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
 		return fmt.Errorf("parse vault_deks.json: %w", err)
 	}
 	nowMs := time.Now().UnixMilli()
+	upsertSQL := `
+		INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(course_id) DO UPDATE SET
+			raw_key_b64 = excluded.raw_key_b64,
+			vault_hash = excluded.vault_hash,
+			updated_at_ms = excluded.updated_at_ms
+	`
+	if s.store.IsMySQL() {
+		upsertSQL = `
+			INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
+			VALUES (?, ?, ?, ?)
+			ON DUPLICATE KEY UPDATE
+				raw_key_b64 = VALUES(raw_key_b64),
+				vault_hash = VALUES(vault_hash),
+				updated_at_ms = VALUES(updated_at_ms)
+		`
+	}
 	err = s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
 		for cid, entry := range doc.Keys {
 			courseID := entry.CourseID
@@ -142,14 +163,7 @@ func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
 			if courseID == "" || entry.RawKeyB64 == "" {
 				continue
 			}
-			_, err := tx.ExecContext(ctx, `
-				INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
-				VALUES (?, ?, ?, ?)
-				ON CONFLICT(course_id) DO UPDATE SET
-					raw_key_b64 = excluded.raw_key_b64,
-					vault_hash = excluded.vault_hash,
-					updated_at_ms = excluded.updated_at_ms
-			`, courseID, entry.RawKeyB64, entry.VaultHash, nowMs)
+			_, err := tx.ExecContext(ctx, upsertSQL, courseID, entry.RawKeyB64, entry.VaultHash, nowMs)
 			if err != nil {
 				return err
 			}
@@ -159,27 +173,50 @@ func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	return s.ReloadKeys(ctx)
+	if err := s.ReloadKeys(ctx); err != nil {
+		return err
+	}
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "vault:reload")
+	}
+	return nil
 }
 
 // UpsertKey inserts or updates a single course DEK (useful for tests & CLI).
 func (s *Service) UpsertKey(ctx context.Context, courseID, rawKeyB64, vaultHash string) error {
 	nowMs := time.Now().UnixMilli()
-	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
+	upsertSQL := `
+		INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(course_id) DO UPDATE SET
+			raw_key_b64 = excluded.raw_key_b64,
+			vault_hash = excluded.vault_hash,
+			updated_at_ms = excluded.updated_at_ms
+	`
+	if s.store.IsMySQL() {
+		upsertSQL = `
 			INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
 			VALUES (?, ?, ?, ?)
-			ON CONFLICT(course_id) DO UPDATE SET
-				raw_key_b64 = excluded.raw_key_b64,
-				vault_hash = excluded.vault_hash,
-				updated_at_ms = excluded.updated_at_ms
-		`, courseID, rawKeyB64, vaultHash, nowMs)
+			ON DUPLICATE KEY UPDATE
+				raw_key_b64 = VALUES(raw_key_b64),
+				vault_hash = VALUES(vault_hash),
+				updated_at_ms = VALUES(updated_at_ms)
+		`
+	}
+	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upsertSQL, courseID, rawKeyB64, vaultHash, nowMs)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	return s.ReloadKeys(ctx)
+	if err := s.ReloadKeys(ctx); err != nil {
+		return err
+	}
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "vault:reload")
+	}
+	return nil
 }
 
 // ReloadKeys refreshes the in-memory DEK cache from vault_keys.
@@ -280,15 +317,25 @@ func (s *Service) Unlock(ctx context.Context, passcode, requestedCourse string, 
 		}
 
 		if userID > 0 {
-			courses := s.coursesForScope(scope)
-			for _, cid := range courses {
-				_, err := tx.ExecContext(ctx, `
+			unlockUpsertSQL := `
+				INSERT INTO user_vault_unlocks (user_id, course_id, passcode_id, unlocked_at_ms)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT(user_id, course_id) DO UPDATE SET
+					passcode_id = excluded.passcode_id,
+					unlocked_at_ms = excluded.unlocked_at_ms
+			`
+			if s.store.IsMySQL() {
+				unlockUpsertSQL = `
 					INSERT INTO user_vault_unlocks (user_id, course_id, passcode_id, unlocked_at_ms)
 					VALUES (?, ?, ?, ?)
-					ON CONFLICT(user_id, course_id) DO UPDATE SET
-						passcode_id = excluded.passcode_id,
-						unlocked_at_ms = excluded.unlocked_at_ms
-				`, userID, cid, pid, nowMs)
+					ON DUPLICATE KEY UPDATE
+						passcode_id = VALUES(passcode_id),
+						unlocked_at_ms = VALUES(unlocked_at_ms)
+				`
+			}
+			courses := s.coursesForScope(scope)
+			for _, cid := range courses {
+				_, err := tx.ExecContext(ctx, unlockUpsertSQL, userID, cid, pid, nowMs)
 				if err != nil {
 					return err
 				}
@@ -415,7 +462,7 @@ func (s *Service) CreatePasscode(ctx context.Context, code, scope, label string,
 			VALUES (?, ?, ?, ?, 1, ?, 0, ?, ?, ?, ?)
 		`, codeHash, masked, scope, label, maxUses, expArg, cbArg, nowMs, nowMs)
 		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			if store.IsUniqueViolation(err) {
 				return ErrPasscodeDuplicate
 			}
 			return err

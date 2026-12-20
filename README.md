@@ -6,19 +6,20 @@
 
 由 **布谷 (Buugoo)** 出品，将原有的 **马原备考通（`mayuan`）** 与 **习概备考通（`xigai`）** 合并升级为统一的 **单 Go 静态二进制 + Local-First React 19 / BUI 2.0 SPA** 平台。
 
-- **零外部数据库依赖**：单静态 Go 二进制内置嵌入式 **SQLite 3（WAL + 256 MiB `mmap` + 读写池物理分离）**、**RAM 预压缩 Brotli/Gzip + 强 ETag 静态与题库引擎** 及 **64 分片心理测量遥测引擎**，2C4G 服务器即可开箱即用。
+- **双模存储架构（零依赖 SQLite WAL ↔ 生产级 MySQL 5.7/8.0 + Redis）**：默认单二进制开箱即用，内置嵌入式 **SQLite 3（WAL + 256 MiB `mmap` + 读写池物理分离）** 与内存引擎；配置 `SIZHENG_MYSQL_DSN` / `SIZHENG_REDIS_ADDR` 后自动切换为 **MySQL 5.7/8.0 高并发连接池 + Redis 分布式会话/限流/Lua 6 位码同步/多节点 Pub/Sub 实时热更**，零 CGO 静态编译。
+- **Zstd 压缩快照同步引擎（40x 存储压缩）**：按 `(user_id, course_id)` 将单题进度压缩为紧凑 Zstd 二进制快照存储于 `user_course_snapshots`（1,000 题进度仅占 ~8–12 KiB，解压 `< 100 µs`），并自动无感迁移旧版 `v1.0.0` 行表数据；同时内置 **Argon2id 并发信号量防 OOM 保护**（OWASP 2024 `19 MiB` 基线 + 兼容旧 `64 MiB` 哈希）。
 - **零登录墙 + 多端 CRDT 增量云同步**：游客保持 100% 本地离线刷题、模考与 6 位码 60 秒阅后即焚跨设备快传；登录账号后自动通过 `/api/v1/sync/delta` 无损可交换合并进度上云，并支持一键导入旧版马原 / 习概 6 位同步码或 `.json` 备份。
 - **BUI 2.0 极简黑白建筑美学**：保留原版高对比度 Light / Dark 主题、`⌘K` 全局搜题、24 秒配速与四栏学习流，顶部新增轻量科目胶囊切换器（`马原 | 习概`，快捷键 `Alt+1` / `Alt+2`）。
-- **合规级题目讨论 + 一键热补丁**：支持答题门控、`< 20 µs` Aho-Corasick 敏感词过滤、影子待审（Shadow Pending）隔离，以及错题报错 → 管理员 `/admin` 一键发布全网热补丁（`atomic.Pointer` 零锁下发，无需重新构建前端）。
+- **合规级题目讨论 + 一键热补丁**：支持答题门控、`< 20 µs` Aho-Corasick 敏感词过滤、影子待审（Shadow Pending）隔离，以及错题报错 → 管理员 `/admin` 一键发布全网热补丁（`atomic.Pointer` 零锁下发 + Redis Pub/Sub 多节点毫秒级同步，无需重新构建前端）。
 - **动态冲刺资料口令（信封加密 DEK）**：冲刺题库使用独立 64 字节随机 DEK 加密，口令由管理员动态签发、限次、限时或随时吊销，私有密钥永不进入公开仓库或前端静态产物。
 
 ---
 
 ## 🚀 Linux 服务器一键部署
 
-支持任意主流 Linux 发行版（`amd64` / `arm64`，Ubuntu / Debian / CentOS / Rocky / Alpine / WSL2），**零 Python / Node.js / MySQL / Redis 外部依赖**，仅需 `curl`（或 `wget`）与 `tar`。
+支持任意主流 Linux 发行版（`amd64` / `arm64`，Ubuntu / Debian / CentOS / Rocky / Alpine / WSL2），**零 Python / Node.js 外部依赖**，仅需 `curl`（或 `wget`）与 `tar`。
 
-### 1. 一键安装
+### 1. 单机零依赖安装（默认 SQLite WAL）
 
 ```bash
 # 默认监听 17890 端口（放行 17890/tcp 或接入 Caddy / Nginx 反代即可访问）
@@ -31,24 +32,42 @@ curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/i
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash -s -- --mirror https://gh-proxy.com/
 ```
 
-**自定义端口或非 root 用户态安装：**
+### 2. 高并发生产模式安装（MySQL 5.7/8.0 + Redis）
+
+在万人期末备考或多节点水平扩展场景下，直接传入 MySQL DSN 与 Redis 地址即可自动切换为生产引擎（凭据自动以 `chmod 600` 写入 `/opt/sizheng/config.env`，绝不暴露在命令行进程列表中）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | bash -s -- --port 8080
+curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash -s -- \
+  --mysql-dsn "sizheng:YOUR_STRONG_PASSWORD@tcp(127.0.0.1:3306)/sizheng" \
+  --redis-addr "127.0.0.1:6379" \
+  --redis-password "YOUR_REDIS_PASSWORD" \
+  --db-max-open 64
 ```
 
-### 2. 生命周期管理命令（更新 / 回滚 / 改端口 / 卸载）
+**验证数据库与 Redis 连通性 / 从单机 SQLite 一键平滑迁移至 MySQL：**
+
+```bash
+# 检测数据库与 Redis 延迟及 Schema 版本
+sudo sizheng db check
+
+# 将现有单机 SQLite 数据无损迁移至 MySQL 5.7/8.0（自动将旧版做题行表压为 Zstd 快照）
+sudo sizheng db migrate-to-mysql \
+  --sqlite /opt/sizheng/data/sizheng.db \
+  --mysql-dsn "sizheng:YOUR_STRONG_PASSWORD@tcp(127.0.0.1:3306)/sizheng"
+```
+
+### 3. 生命周期管理命令（更新 / 回滚 / 改端口 / 卸载）
 
 安装完成后系统会自动注册全局命令 `sizheng`（自动加载 `/opt/sizheng/config.env`）与 systemd 服务 `sizheng.service`：
 
 ```bash
-sizheng status                    # 查看运行状态、版本与 /healthz 健康检查
+sizheng status                    # 查看运行状态、存储/缓存引擎与 /healthz 健康检查
 sizheng logs -n 100 -f            # 查看服务实时日志
 sizheng port 8080                 # 修改监听端口并重启（失败自动恢复原端口）
-sizheng update                    # 一键升级（自动 SHA256 校验 + 升级前 SQLite VACUUM INTO 热备份 + 健康检查失败自动连同数据回滚）
+sizheng update                    # 一键升级（自动 SHA256 校验 + SQLite 热备份 + 失败自动回滚）
 sizheng update --mirror https://gh-proxy.com/
 sizheng rollback                  # 回滚到上一个保留版本
-sizheng backup /root/sizheng.db   # 执行在线一致性热备份 (VACUUM INTO)
+sizheng backup /root/sizheng.db   # SQLite 模式在线一致性热备份 (VACUUM INTO)
 sizheng uninstall                 # 卸载程序与服务（默认保留 /opt/sizheng/data 数据库防误删）
 sizheng uninstall --purge-data -y # 彻底卸载并永久清除数据库与备份
 ```
@@ -57,7 +76,7 @@ sizheng uninstall --purge-data -y # 彻底卸载并永久清除数据库与备�
 
 ## 🔐 管理员与冲刺资料 CLI（零停机热生效）
 
-> **安全边界**：为防止 Web 会话泄露导致权限扩散，Web 端绝不提供「创建管理员」或「用户提权为 admin」接口。所有管理员提权操作均仅限服务器 CLI 执行，并通过本地控制通道实时刷新运行中服务的会话与密钥缓存，**无需重启服务**。
+> **安全边界**：为防止 Web 会话泄露导致权限扩散，Web 端绝不提供「创建管理员」或「用户提权为 admin」接口。所有管理员提权操作均仅限服务器 CLI 执行，并通过本地控制通道 + Redis Pub/Sub 实时刷新全部运行中节点的会话与密钥缓存，**无需重启服务**。
 
 ```bash
 # 1. 创建管理员账号（或将已有普通账号提升为管理员）
@@ -70,7 +89,7 @@ sudo sizheng user passwd alice
 sudo sizheng user ban bob
 sudo sizheng user unban bob
 
-# 3. 导入私有冲刺资料 DEK 密钥（可导入至 SQLite vault_keys，或放置于 /opt/sizheng/data/vault_deks.json 持久保留）
+# 3. 导入私有冲刺资料 DEK 密钥（写入数据库 vault_keys，或置于 /opt/sizheng/data/vault_deks.json 跨升级持久保留）
 sudo sizheng vault import-deks /path/to/vault_deks.json
 
 # 4. 动态新增 / 查看 / 吊销冲刺口令（也可登录 /admin 网页后台可视化管理）
@@ -89,10 +108,19 @@ sudo sizheng vault revoke 1
 # 构建镜像
 docker build -f deploy/Dockerfile -t sizheng:latest .
 
-# 运行容器（持久化 SQLite 数据库与私有 DEK 到宿主机 ./sizheng-data）
+# 单机 SQLite 模式运行容器
 docker run -d --name sizheng \
   -p 127.0.0.1:17890:17890 \
   -v "$(pwd)/sizheng-data:/data" \
+  --restart unless-stopped \
+  sizheng:latest
+
+# 生产 MySQL + Redis 模式运行容器
+docker run -d --name sizheng \
+  -p 127.0.0.1:17890:17890 \
+  -e SIZHENG_MYSQL_DSN="sizheng:YOUR_PW@tcp(mysql:3306)/sizheng" \
+  -e SIZHENG_REDIS_ADDR="redis:6379" \
+  -e SIZHENG_REDIS_PASSWORD="YOUR_REDIS_PW" \
   --restart unless-stopped \
   sizheng:latest
 
@@ -115,9 +143,9 @@ npm test
 npm run build
 cd ..
 
-# 2. Go 静态检查、全量测试与主二进制构建
+# 2. Go 静态检查、全量测试（支持 TEST_MYSQL_DSN / TEST_REDIS_ADDR 联调）与主二进制构建
 go vet ./...
-go test -race -count=1 ./...
+go test -race -count=1 ./cmd/... ./internal/...
 go build -o bin/sizheng ./cmd/sizheng
 
 # 3. 部署脚本语法检查

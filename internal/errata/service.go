@@ -18,6 +18,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 
+	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
 )
@@ -136,11 +137,17 @@ type courseSlot struct {
 
 // Service manages errata reports, disputed-question aggregation, and lock-free hot-patch snapshots.
 type Service struct {
-	store    *store.Store
-	reportRL *httpx.SlidingWindowLimiter
+	store     *store.Store
+	distCache *cache.Cache
+	reportRL  *httpx.SlidingWindowLimiter
 
 	mu    sync.RWMutex
 	slots map[string]*courseSlot
+}
+
+// SetCache attaches an optional distributed Redis/Memory Cache for rate limits and Pub/Sub broadcasts.
+func (s *Service) SetCache(c *cache.Cache) {
+	s.distCache = c
 }
 
 // NewService constructs an errata Service and pre-builds snapshots for known courses.
@@ -414,7 +421,11 @@ func (s *Service) SubmitReport(ctx context.Context, userID int64, courseID, qid,
 	}
 
 	rlKey := "uid:" + strconv.FormatInt(userID, 10)
-	if ok, _, _ := s.reportRL.Allow(rlKey); !ok {
+	if s.distCache != nil {
+		if ok, _ := s.distCache.AllowRateLimit(ctx, "errata_report", rlKey, 20, time.Hour); !ok {
+			return nil, ErrRateLimited
+		}
+	} else if ok, _, _ := s.reportRL.Allow(rlKey); !ok {
 		return nil, ErrRateLimited
 	}
 
@@ -443,6 +454,9 @@ func (s *Service) SubmitReport(ctx context.Context, userID int64, courseID, qid,
 	`, courseID, qid).Scan(&distinctReporters)
 	if distinctReporters >= DisputedThreshold {
 		_ = s.RefreshCourse(ctx, courseID)
+		if s.distCache != nil {
+			_ = s.distCache.PublishEvent(ctx, "patches:"+courseID)
+		}
 	}
 
 	return &ReportDTO{
@@ -662,6 +676,9 @@ func (s *Service) UpsertPatch(ctx context.Context, adminID int64, courseID, qid 
 	if err := s.RefreshCourse(ctx, courseID); err != nil {
 		return newVer, err
 	}
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "patches:"+courseID)
+	}
 	return newVer, nil
 }
 
@@ -699,6 +716,9 @@ func (s *Service) ResolveReport(ctx context.Context, adminID, reportID int64, st
 		return 0, err
 	}
 	_ = s.RefreshCourse(ctx, courseID)
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "patches:"+courseID)
+	}
 	return 0, nil
 }
 
@@ -757,5 +777,11 @@ func (s *Service) DeletePatch(ctx context.Context, qid string) error {
 	if _, err := s.store.WriteDB.ExecContext(ctx, `DELETE FROM question_patches WHERE question_id = ?`, qid); err != nil {
 		return err
 	}
-	return s.RefreshCourse(ctx, courseID)
+	if err := s.RefreshCourse(ctx, courseID); err != nil {
+		return err
+	}
+	if s.distCache != nil {
+		_ = s.distCache.PublishEvent(ctx, "patches:"+courseID)
+	}
+	return nil
 }
