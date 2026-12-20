@@ -2096,19 +2096,6 @@ function AppShell() {
                 <span>QQ 交流群：</span>
                 <span className="bui-mono font-medium tabular-nums">{QQ_GROUP_NUMBER}</span>
               </button>
-              <span
-                aria-hidden="true"
-                className="hidden text-zinc-300 sm:inline dark:text-zinc-700"
-              >
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={handleSecretTrigger}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-zinc-500 transition-colors duration-150 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
-              >
-                <span>{activeVaultData ? '冲刺资料已解锁' : '口令解锁冲刺资料'}</span>
-              </button>
             </footer>
           </main>
 
