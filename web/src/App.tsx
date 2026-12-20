@@ -276,6 +276,7 @@ function AppShell() {
 
   // Feature modals & drawers
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [authDialogMode, setAuthDialogMode] = useState<'login' | 'register'>('login');
   const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
   const [legacyImportOpen, setLegacyImportOpen] = useState(false);
   const [myReportsOpen, setMyReportsOpen] = useState(false);
@@ -1715,10 +1716,15 @@ function AppShell() {
     setCommunityManualOpen(true);
   }, [soundEnabled]);
 
-  // PracticeFeedback integration slots (comments + errata reporting — ONLY shown post-answer!)
-  const handleRequireAuth = useCallback(() => {
+  const openAuthDialog = useCallback((mode: 'login' | 'register' = 'login') => {
+    setAuthDialogMode(mode);
     setAuthDialogOpen(true);
   }, []);
+
+  // PracticeFeedback integration slots (comments + errata reporting — ONLY shown post-answer!)
+  const handleRequireAuth = useCallback(() => {
+    openAuthDialog('login');
+  }, [openAuthDialog]);
 
   const renderFeedbackAction = useCallback(
     (question: Question) => (
@@ -1853,7 +1859,7 @@ function AppShell() {
         )}
         <AccountPill
           syncStatus={syncState.status}
-          onOpenAuth={() => setAuthDialogOpen(true)}
+          onOpenAuth={() => openAuthDialog('login')}
           onOpenAccount={() => setAccountDrawerOpen(true)}
           onOpenAdmin={isAdmin ? () => setAdminOpen(true) : undefined}
           onOpenLegacyImport={() => setLegacyImportOpen(true)}
@@ -1865,6 +1871,7 @@ function AppShell() {
       setupWizardDismissed,
       setupWizardManualOpen,
       handleOpenSetupModal,
+      openAuthDialog,
       syncState.status,
       isAdmin,
     ],
@@ -2203,7 +2210,9 @@ function AppShell() {
         />
 
         <AuthDialog
+          key={authDialogMode}
           open={authDialogOpen}
+          defaultMode={authDialogMode}
           onClose={() => setAuthDialogOpen(false)}
           onAuthenticated={(u) => {
             notify(`欢迎回来，${u.displayName || u.username}！正在同步云端进度…`);
@@ -2249,6 +2258,10 @@ function AppShell() {
             notify(
               `已成功迁入${label}进度：${summary.recordCount} 题记录、${summary.examCount} 次模考`,
             );
+          }}
+          onPromptAuth={(mode) => {
+            setLegacyImportOpen(false);
+            openAuthDialog(mode);
           }}
         />
 

@@ -1,4 +1,13 @@
-import { ArrowRightLeft, FileJson, KeyRound, Loader2, Upload } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  CloudUpload,
+  FileJson,
+  KeyRound,
+  Loader2,
+  LogIn,
+  Upload,
+  UserPlus,
+} from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import {
   ApiError,
@@ -33,6 +42,7 @@ export interface LegacyImportModalProps {
     examCount: number;
     noteCount: number;
   }) => void;
+  onPromptAuth?: (mode: 'register' | 'login') => void;
 }
 
 type ImportTab = 'code' | 'json';
@@ -123,6 +133,7 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
   onClose,
   defaultSource = 'mayuan',
   onImportSuccess,
+  onPromptAuth,
 }) => {
   const { authenticated } = useAuth();
   const [activeTab, setActiveTab] = useState<ImportTab>('code');
@@ -272,11 +283,44 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
       }
       description="支持将原「马原备考通」或「习概备考通」的刷题记录、错题本、模考历史与自定义笔记无缝合并到当前账号。"
       footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={handleClose}>
-            {summary ? '完成' : '关闭'}
-          </Button>
-        </div>
+        summary && !authenticated && onPromptAuth ? (
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <Button variant="ghost" size="sm" onClick={handleClose}>
+              暂不登录，仅存本地
+            </Button>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  handleClose();
+                  onPromptAuth('login');
+                }}
+                className="gap-1.5"
+              >
+                <LogIn aria-hidden="true" className="size-3.5" />
+                <span>登录已有账号</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  handleClose();
+                  onPromptAuth('register');
+                }}
+                className="gap-1.5"
+              >
+                <UserPlus aria-hidden="true" className="size-3.5" />
+                <span>3 秒注册并同步上云</span>
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={handleClose}>
+              {summary ? '完成' : '关闭'}
+            </Button>
+          </div>
+        )
       }
     >
       <div className="space-y-4 p-4 sm:p-5">
@@ -295,26 +339,51 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
         </div>
 
         {summary && (
-          <InlineAlert
-            tone="success"
-            title={`已成功迁入「${SOURCE_LABELS[summary.source]}」历史进度`}
-            description={
-              <div className="mt-1 space-y-1">
-                <p className="tabular-nums">
-                  合并做题记录 <strong>{summary.recordCount}</strong> 条 · 模考记录{' '}
-                  <strong>{summary.examCount}</strong> 场 · 自定义笔记{' '}
-                  <strong>{summary.noteCount}</strong> 篇
-                </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {summary.mergedToCloud
-                    ? '已同步至云端账号，其他设备刷新即可看到。'
-                    : authenticated
-                      ? '已合并到本地并加入云同步队列。'
-                      : '已合并到当前浏览器本地存储（登录后可自动上云）。'}
-                </p>
+          <div className="space-y-2.5">
+            <InlineAlert
+              tone="success"
+              title={`已成功迁入「${SOURCE_LABELS[summary.source]}」历史进度`}
+              description={
+                <div className="mt-1 space-y-1">
+                  <p className="tabular-nums">
+                    合并做题记录 <strong>{summary.recordCount}</strong> 条 · 模考记录{' '}
+                    <strong>{summary.examCount}</strong> 场 · 自定义笔记{' '}
+                    <strong>{summary.noteCount}</strong> 篇
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {summary.mergedToCloud
+                      ? '已同步至云端账号，其他设备刷新即可看到。'
+                      : authenticated
+                        ? '已合并到本地并加入云同步队列。'
+                        : '已合并到当前浏览器本地存储，登录后将自动无损上云。'}
+                  </p>
+                </div>
+              }
+            />
+
+            {!authenticated && (
+              <div className="rounded-2xl border border-zinc-200 bg-zinc-50/90 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+                <div className="flex items-start gap-2.5">
+                  <CloudUpload
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0 text-zinc-700 dark:text-zinc-300"
+                  />
+                  <div className="space-y-1 text-xs leading-relaxed">
+                    <p className="font-semibold text-zinc-950 dark:text-zinc-50">
+                      建议立即开启云同步，防止进度丢失
+                    </p>
+                    <p className="text-zinc-600 dark:text-zinc-400">
+                      这 <strong className="tabular-nums">{summary.recordCount}</strong> 条做题记录和{' '}
+                      <strong className="tabular-nums">{summary.examCount}</strong> 场模考目前仅保存在当前浏览器。清除缓存、使用无痕窗口或更换设备都会丢失；注册仅需 3 秒，完成后自动无损合并上云并支持多端实时同步。
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      若你还有另一门科目的旧站记录，也可以先在下方继续迁入，再统一注册上云。
+                    </p>
+                  </div>
+                </div>
               </div>
-            }
-          />
+            )}
+          </div>
         )}
 
         {error && (
