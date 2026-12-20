@@ -137,10 +137,15 @@ func TestRealBuiltDataStartupLatency(t *testing.T) {
 	}
 	elapsed := time.Since(t0)
 	cnt, rawB, brB, gzB := st.Stats()
-	t.Logf("loaded %d assets (%d B raw -> %d B br [%.2fx], %d B gz) in %v",
-		cnt, rawB, brB, float64(rawB)/float64(brB), gzB, elapsed)
-	if elapsed > 3*time.Second {
-		t.Fatalf("startup asset precompression too slow: %v (want < 3s)", elapsed)
+	maxLatency := 3 * time.Second
+	if raceDetectorEnabled {
+		// Pure-Go Brotli/Gzip byte loops run ~10-20x slower under -race instrumentation on 2-vCPU CI runners.
+		maxLatency = 25 * time.Second
+	}
+	t.Logf("loaded %d assets (%d B raw -> %d B br [%.2fx], %d B gz) in %v (race=%v, limit=%v)",
+		cnt, rawB, brB, float64(rawB)/float64(brB), gzB, elapsed, raceDetectorEnabled, maxLatency)
+	if elapsed > maxLatency {
+		t.Fatalf("startup asset precompression too slow: %v (want < %v)", elapsed, maxLatency)
 	}
 	if brB == 0 || float64(rawB)/float64(brB) < 4.0 {
 		t.Fatalf("brotli compression ratio too weak: raw=%d br=%d", rawB, brB)
