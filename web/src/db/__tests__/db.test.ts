@@ -65,6 +65,7 @@ describe('db/bundleLoader', () => {
     const arrManifest = normalizeManifestPayload({
       version: 1,
       generatedAt: '2026-01-01T00:00:00Z',
+      needsSetup: true,
       courses: [
         {
           id: 'mayuan',
@@ -77,6 +78,7 @@ describe('db/bundleLoader', () => {
         },
       ],
     });
+    expect(arrManifest?.needsSetup).toBe(true);
     expect(arrManifest?.courses.mayuan.bundleHash).toBe('abc123');
     expect(arrManifest?.courses.mayuan.bundleUrl).toBe('/data/courses/mayuan/bundle.abc123.json');
     expect(arrManifest?.courses.mayuan.vaultUrl).toBe('/data/courses/mayuan/vault.v999.enc.json');

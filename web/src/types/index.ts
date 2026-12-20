@@ -151,6 +151,7 @@ export interface ManifestCourseEntry {
 export interface SiteManifest {
   version: number;
   generatedAt: string;
+  needsSetup?: boolean;
   courses: Record<string, ManifestCourseEntry>;
 }
 

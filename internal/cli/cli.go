@@ -19,6 +19,7 @@ import (
 	"sizheng/internal/auth"
 	"sizheng/internal/cache"
 	"sizheng/internal/httpx"
+	"sizheng/internal/setup"
 	"sizheng/internal/store"
 	"sizheng/internal/vault"
 )
@@ -48,6 +49,8 @@ func Run(args []string) error {
 		return cmdVault(rest)
 	case "db":
 		return cmdDB(rest)
+	case "setup":
+		return cmdSetup(rest)
 	case "backup":
 		return cmdBackup(rest)
 	case "status":
@@ -152,6 +155,25 @@ func loadInstalledConfigEnv() {
 	}
 }
 
+func defaultConfigPath() string {
+	if v := strings.TrimSpace(os.Getenv("SIZHENG_CONFIG_FILE")); v != "" {
+		return v
+	}
+	if dir := strings.TrimSpace(os.Getenv("SIZHENG_DIR")); dir != "" {
+		return filepath.Join(dir, "config.env")
+	}
+	if _, err := os.Stat("/opt/sizheng/config.env"); err == nil {
+		return "/opt/sizheng/config.env"
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		p := filepath.Join(home, ".local", "share", "sizheng", "config.env")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return filepath.Join("data", "config.env")
+}
+
 func defaultAdminSock() string {
 	if v := strings.TrimSpace(os.Getenv("SIZHENG_ADMIN_SOCK")); v != "" {
 		return v
@@ -235,10 +257,13 @@ func cmdServe(args []string) error {
 	dataDir := fs.String("data-dir", defaultDataDir(), "built course bundles directory")
 	webDir := fs.String("web-dir", defaultWebDir(), "built frontend dist directory")
 	adminSock := fs.String("admin-sock", defaultAdminSock(), "local admin control socket path")
+	configPath := fs.String("config", defaultConfigPath(), "config.env persistence file path")
+	setupOpen := fs.Bool("setup-open", false, "open first-run graphical setup wizard")
+	skipSetup := fs.Bool("skip-setup", os.Getenv("SIZHENG_SKIP_SETUP") == "1", "force-lock setup wizard")
 	origins := fs.String("allowed-origins", envOrDefault("SIZHENG_ALLOWED_ORIGINS", ""), "comma-separated CORS origins")
 	proxies := fs.String("trusted-proxies", envOrDefault("SIZHENG_TRUSTED_PROXIES", ""), "comma-separated trusted proxy CIDRs")
 
-	if err := fs.Parse(reorderFlags(args, nil)); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"setup-open": true, "skip-setup": true})); err != nil {
 		return err
 	}
 
@@ -254,6 +279,10 @@ func cmdServe(args []string) error {
 		DataDir:        *dataDir,
 		WebDir:         *webDir,
 		AdminSock:      *adminSock,
+		ConfigPath:     *configPath,
+		SetupOpen:      *setupOpen,
+		SkipSetup:      *skipSetup,
+		SetupLockedEnv: os.Getenv("SIZHENG_SETUP_LOCKED"),
 		AllowedOrigins: splitCSV(*origins),
 		TrustedProxies: splitCSV(*proxies),
 		VaultSecret:    os.Getenv("SIZHENG_VAULT_SECRET"),
@@ -275,6 +304,88 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+func cmdSetup(args []string) error {
+	if len(args) == 0 {
+		return errors.New("用法: sizheng setup <status|reset|lock> [options]")
+	}
+	sub := strings.ToLower(args[0])
+	rest := args[1:]
+
+	switch sub {
+	case "status":
+		fs := flag.NewFlagSet("setup status", flag.ContinueOnError)
+		cfgPath := fs.String("config", defaultConfigPath(), "config.env path")
+		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
+			return err
+		}
+		m, err := setup.ParseEnvFile(*cfgPath)
+		if err != nil {
+			return err
+		}
+		locked := m["SIZHENG_SETUP_LOCKED"] != "0"
+		driver := "sqlite"
+		if m["SIZHENG_MYSQL_DSN"] != "" {
+			driver = "mysql"
+		}
+		redisEnabled := m["SIZHENG_REDIS_ADDR"] != ""
+		fmt.Printf("配置文件: %s\n", *cfgPath)
+		if locked {
+			fmt.Println("向导状态: LOCKED (Web /api/v1/setup/* 返回 404)")
+		} else {
+			fmt.Println("向导状态: OPEN (访问站点首页将自动弹出图形化配置向导)")
+		}
+		fmt.Printf("存储引擎: %s | Redis: %v\n", driver, redisEnabled)
+		return nil
+
+	case "reset":
+		fs := flag.NewFlagSet("setup reset", flag.ContinueOnError)
+		cfgPath := fs.String("config", defaultConfigPath(), "config.env path")
+		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
+		yes := fs.Bool("yes", false, "skip confirmation")
+		yShort := fs.Bool("y", false, "skip confirmation")
+		if err := fs.Parse(reorderFlags(rest, map[string]bool{"yes": true, "y": true})); err != nil {
+			return err
+		}
+		_ = *yes || *yShort
+		if err := setup.UpdateEnvFile(*cfgPath, map[string]string{
+			"SIZHENG_SETUP_LOCKED": "0",
+		}); err != nil {
+			return fmt.Errorf("更新配置文件失败: %w", err)
+		}
+		notified := NotifyControl(*adminSock, "/reload/setup-unlock") == nil
+		fmt.Println("==========================================")
+		fmt.Println("  图形化初始化配置向导已重新开放")
+		fmt.Printf("  配置文件: %s (SIZHENG_SETUP_LOCKED=0)\n", *cfgPath)
+		if notified {
+			fmt.Println("  在线服务: 已通过控制通道毫秒级热解锁，无需重启服务")
+		} else {
+			fmt.Println("  在线服务: 未检测到运行中的控制通道（下次启动服务时将自动开放）")
+		}
+		fmt.Println("  请打开站点首页完成数据库/Redis 配置；保存后入口将再次自动锁定为 404。")
+		fmt.Println("==========================================")
+		return nil
+
+	case "lock":
+		fs := flag.NewFlagSet("setup lock", flag.ContinueOnError)
+		cfgPath := fs.String("config", defaultConfigPath(), "config.env path")
+		adminSock := fs.String("admin-sock", defaultAdminSock(), "admin control socket")
+		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
+			return err
+		}
+		if err := setup.UpdateEnvFile(*cfgPath, map[string]string{
+			"SIZHENG_SETUP_LOCKED": "1",
+		}); err != nil {
+			return fmt.Errorf("更新配置文件失败: %w", err)
+		}
+		_ = NotifyControl(*adminSock, "/reload/setup-lock")
+		fmt.Printf("已锁定图形化初始化配置入口 (%s: SIZHENG_SETUP_LOCKED=1)\n", *cfgPath)
+		return nil
+
+	default:
+		return fmt.Errorf("未知 setup 子命令 %q（支持 status|reset|lock）", sub)
+	}
 }
 
 func cmdDB(args []string) error {
@@ -810,6 +921,7 @@ func printUsage(w io.Writer) {
 
 用法:
   sizheng serve [options]                              启动 HTTP/1.1+HTTP/2 一体化服务 (默认 SQLite WAL，配置 --mysql-dsn/--redis-addr 自动切换生产引擎)
+  sizheng setup <status|reset|lock>                    查看/重新开放/锁定首次访问图形化初始化向导 (无需重启在线服务)
   sizheng db check [options]                           检测 SQLite/MySQL 与 Redis 连通性及延迟
   sizheng db migrate-to-mysql --sqlite P --mysql-dsn D 一键将 SQLite 数据无损迁移至 MySQL 5.7/8.0 (自动 Zstd 压缩)
   sizheng user create <user> [--password P] [--admin]  创建用户或管理员账号 (CLI 独占提权)

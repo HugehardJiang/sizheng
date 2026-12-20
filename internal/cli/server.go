@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"sizheng/internal/community"
 	"sizheng/internal/errata"
 	"sizheng/internal/httpx"
+	"sizheng/internal/setup"
 	"sizheng/internal/store"
 	syncsvc "sizheng/internal/sync"
 	"sizheng/internal/telemetry"
@@ -31,7 +34,7 @@ import (
 )
 
 // Version is overridden at link time via -ldflags "-X sizheng/internal/cli.Version=...".
-var Version = "v1.1.0-dev"
+var Version = "v1.2.0-dev"
 
 // ServerConfig configures `sizheng serve`.
 type ServerConfig struct {
@@ -46,61 +49,126 @@ type ServerConfig struct {
 	DataDir        string
 	WebDir         string
 	AdminSock      string
+	ConfigPath     string
+	SetupOpen      bool
+	SkipSetup      bool
+	SetupLockedEnv string // "0" | "1" | ""
 	AllowedOrigins []string
 	TrustedProxies []string
 	VaultSecret    string
 	SyncSalt       string
 }
 
-// AppServer holds all wired services for `sizheng serve` (also used in integration tests).
+// ServerRuntime bundles all stateful DB/Cache/Business services so POST /api/v1/setup/apply
+// can atomically hot-swap the active runtime via atomic.Pointer with zero downtime and zero 502s.
+type ServerRuntime struct {
+	Store          *store.Store
+	Cache          *cache.Cache
+	Auth           *auth.Service
+	Sync           *syncsvc.Handler
+	Vault          *vault.Service
+	Community      *community.Service
+	Errata         *errata.Service
+	Telemetry      *telemetry.Engine
+	Admin          *admin.Handler
+	SQLitePath     string
+	MySQLDSN       string
+	DBMaxOpen      int
+	RedisAddr      string
+	RedisPassword  string
+	RedisDB        int
+	AllowedOrigins []string
+
+	handler       http.Handler
+	corsWrap      func(http.Handler) http.Handler
+	sweeperCancel context.CancelFunc
+	pubsubCancel  context.CancelFunc
+}
+
+func (rt *ServerRuntime) Close(ctx context.Context) error {
+	if rt == nil {
+		return nil
+	}
+	if rt.pubsubCancel != nil {
+		rt.pubsubCancel()
+	}
+	if rt.sweeperCancel != nil {
+		rt.sweeperCancel()
+	}
+	if rt.Telemetry != nil {
+		_ = rt.Telemetry.Stop(ctx)
+	}
+	if rt.Cache != nil {
+		_ = rt.Cache.Close()
+	}
+	if rt.Store != nil {
+		return rt.Store.Close()
+	}
+	return nil
+}
+
+// AppServer holds immutable RAM assets, Setup Wizard state, local admin control channel,
+// and an atomic.Pointer to the currently active ServerRuntime.
 type AppServer struct {
 	Cfg       ServerConfig
+	Assets    *assets.Store
+	Setup     *setup.Service
+	Handler   http.Handler
+
+	// Initial runtime convenience references (for backward compatibility with tests that read app.Auth, app.Vault, etc.).
 	Store     *store.Store
 	Cache     *cache.Cache
-	Assets    *assets.Store
 	Auth      *auth.Service
 	Sync      *syncsvc.Handler
 	Vault     *vault.Service
 	Community *community.Service
 	Errata    *errata.Service
 	Telemetry *telemetry.Engine
-	Handler   http.Handler
 
-	startedAt     time.Time
-	baseManifest  map[string]any
-	control       *controlServer
-	sweeperCancel context.CancelFunc
-	pubsubCancel  context.CancelFunc
+	activeRuntime  atomic.Pointer[ServerRuntime]
+	ipEx           *httpx.IPExtractor
+	initialCourses []string
+	startedAt      time.Time
+	baseManifest   map[string]any
+	control        *controlServer
+	bgWG           sync.WaitGroup
 }
 
-// NewAppServer wires SQLite/MySQL, optional Redis Cache + Pub/Sub, RAM assets, telemetry,
-// auth, Zstd snapshot sync, vault, community, errata, and admin routes.
+// Runtime returns the currently active ServerRuntime lock-free.
+func (a *AppServer) Runtime() *ServerRuntime {
+	return a.activeRuntime.Load()
+}
+
+func resolveInitiallyOpen(cfg ServerConfig) bool {
+	if cfg.SkipSetup {
+		return false
+	}
+	if cfg.SetupOpen {
+		return true
+	}
+	switch strings.TrimSpace(cfg.SetupLockedEnv) {
+	case "0":
+		return true
+	case "1":
+		return false
+	}
+	if cfg.ConfigPath != "" {
+		if m, err := setup.ParseEnvFile(cfg.ConfigPath); err == nil {
+			if v, ok := m["SIZHENG_SETUP_LOCKED"]; ok {
+				return strings.TrimSpace(v) == "0"
+			}
+		}
+	}
+	return false
+}
+
+// NewAppServer wires RAM assets, Setup Wizard, and the initial hot-swappable ServerRuntime.
 func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
-	st, err := store.OpenConfig(store.Config{
-		SQLitePath:   cfg.DBPath,
-		MySQLDSN:     cfg.MySQLDSN,
-		MaxOpenConns: cfg.DBMaxOpen,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("open store: %w", err)
-	}
-
-	distCache, err := cache.New(cache.RedisConfig{
-		Addr:     cfg.RedisAddr,
-		Password: cfg.RedisPassword,
-		DB:       cfg.RedisDB,
-	})
-	if err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("init cache: %w", err)
-	}
-
 	var ipEx *httpx.IPExtractor
+	var err error
 	if len(cfg.TrustedProxies) > 0 {
 		ipEx, err = httpx.NewIPExtractor(cfg.TrustedProxies)
 		if err != nil {
-			_ = distCache.Close()
-			_ = st.Close()
 			return nil, fmt.Errorf("parse trusted proxies: %w", err)
 		}
 	} else {
@@ -146,7 +214,156 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 		}
 	}
 
-	vaultSvc, err := vault.NewService(ctx, st, cfg.VaultSecret)
+	app := &AppServer{
+		Cfg:            cfg,
+		Assets:         assetStore,
+		ipEx:           ipEx,
+		initialCourses: initialCourses,
+		startedAt:      time.Now(),
+		baseManifest:   baseManifest,
+	}
+
+	initRT, err := app.buildRuntime(ctx, runtimeBuildOpts{
+		SQLitePath:     cfg.DBPath,
+		MySQLDSN:       cfg.MySQLDSN,
+		DBMaxOpen:      cfg.DBMaxOpen,
+		RedisAddr:      cfg.RedisAddr,
+		RedisPassword:  cfg.RedisPassword,
+		RedisDB:        cfg.RedisDB,
+		AllowedOrigins: cfg.AllowedOrigins,
+	})
+	if err != nil {
+		return nil, err
+	}
+	app.activeRuntime.Store(initRT)
+	app.syncConvenienceFields(initRT)
+
+	initiallyOpen := resolveInitiallyOpen(cfg)
+	app.Setup = setup.NewService(cfg.ConfigPath, initiallyOpen, setup.RuntimeCallbacks{
+		CurrentState: func(c context.Context) (setup.CurrentRawState, *store.Store) {
+			rt := app.Runtime()
+			if rt == nil {
+				return setup.CurrentRawState{}, nil
+			}
+			return setup.CurrentRawState{
+				DBDriver:       rt.Store.Driver(),
+				SQLitePath:     rt.SQLitePath,
+				MySQLDSN:       rt.MySQLDSN,
+				DBMaxOpen:      rt.DBMaxOpen,
+				RedisAddr:      rt.RedisAddr,
+				RedisPassword:  rt.RedisPassword,
+				RedisDB:        rt.RedisDB,
+				AllowedOrigins: append([]string(nil), rt.AllowedOrigins...),
+			}, rt.Store
+		},
+		SwapRuntime: app.swapRuntime,
+	})
+
+	// Top-level router dispatches /healthz, /api/v1/manifest, /api/v1/setup/*,
+	// delegates /api/v1/* lock-free to activeRuntime.Load(), and serves static/SPA from RAM.
+	rootMux := http.NewServeMux()
+	rootMux.HandleFunc("GET /healthz", app.handleHealthz)
+	rootMux.HandleFunc("GET /api/v1/manifest", app.handleManifest)
+	app.Setup.RegisterRoutes(rootMux)
+	rootMux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		rt := app.activeRuntime.Load()
+		if rt == nil {
+			httpx.WriteError(w, http.StatusServiceUnavailable, "starting", "服务初始化中")
+			return
+		}
+		rt.handler.ServeHTTP(w, r)
+	})
+	rootMux.Handle("/", assetStore.Handler(true))
+
+	app.Handler = httpx.Chain(
+		rootMux,
+		httpx.Recover,
+		httpx.SecurityHeaders,
+		func(next http.Handler) http.Handler {
+			// Apply prebuilt live CORS middleware from the active runtime (zero per-request map alloc).
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if rt := app.activeRuntime.Load(); rt != nil && rt.corsWrap != nil {
+					rt.corsWrap(next).ServeHTTP(w, r)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		},
+	)
+
+	// Local admin control socket / loopback control endpoint for zero-downtime CLI cache refreshes.
+	if cfg.AdminSock != "" {
+		cs, err := startControlServer(cfg.AdminSock, ControlHooks{
+			ReloadAuth: func(uid int64) {
+				rt := app.activeRuntime.Load()
+				if rt == nil {
+					return
+				}
+				if uid > 0 {
+					rt.Auth.InvalidateUserCache(uid)
+				} else {
+					rt.Auth.InvalidateAllCache()
+				}
+			},
+			ReloadVault: func(c context.Context) error {
+				rt := app.activeRuntime.Load()
+				if rt == nil {
+					return nil
+				}
+				return rt.Vault.ReloadKeys(c)
+			},
+			ReloadPatches: func(c context.Context) error {
+				rt := app.activeRuntime.Load()
+				if rt == nil {
+					return nil
+				}
+				return rt.Errata.RefreshAll(c)
+			},
+			SetSetupOpen: func(open bool) {
+				app.Setup.SetOpen(open)
+			},
+		})
+		if err != nil {
+			log.Printf("[WARN] admin control listener disabled (%s): %v", cfg.AdminSock, err)
+		} else {
+			app.control = cs
+		}
+	}
+
+	return app, nil
+}
+
+type runtimeBuildOpts struct {
+	SQLitePath     string
+	MySQLDSN       string
+	DBMaxOpen      int
+	RedisAddr      string
+	RedisPassword  string
+	RedisDB        int
+	AllowedOrigins []string
+}
+
+func (a *AppServer) buildRuntime(ctx context.Context, opts runtimeBuildOpts) (*ServerRuntime, error) {
+	st, err := store.OpenConfig(store.Config{
+		SQLitePath:   opts.SQLitePath,
+		MySQLDSN:     opts.MySQLDSN,
+		MaxOpenConns: opts.DBMaxOpen,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+
+	distCache, err := cache.New(cache.RedisConfig{
+		Addr:     opts.RedisAddr,
+		Password: opts.RedisPassword,
+		DB:       opts.RedisDB,
+	})
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("init cache: %w", err)
+	}
+
+	vaultSvc, err := vault.NewService(ctx, st, a.Cfg.VaultSecret)
 	if err != nil {
 		_ = distCache.Close()
 		_ = st.Close()
@@ -154,13 +371,13 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 	}
 	vaultSvc.SetCache(distCache)
 
-	// Load vault_deks.json from <data-dir> and/or persistent <dir-of-db> (if present; missing files are ignored).
+	// Load vault_deks.json from <data-dir> and/or persistent <dir-of-db> (missing files ignored).
 	dekCandidates := make([]string, 0, 2)
-	if cfg.DataDir != "" {
-		dekCandidates = append(dekCandidates, filepath.Join(cfg.DataDir, "vault_deks.json"))
+	if a.Cfg.DataDir != "" {
+		dekCandidates = append(dekCandidates, filepath.Join(a.Cfg.DataDir, "vault_deks.json"))
 	}
-	if cfg.DBPath != "" {
-		dbDEK := filepath.Join(filepath.Dir(cfg.DBPath), "vault_deks.json")
+	if opts.SQLitePath != "" {
+		dbDEK := filepath.Join(filepath.Dir(opts.SQLitePath), "vault_deks.json")
 		if len(dekCandidates) == 0 || filepath.Clean(dbDEK) != filepath.Clean(dekCandidates[0]) {
 			dekCandidates = append(dekCandidates, dbDEK)
 		}
@@ -172,8 +389,8 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 	}
 
 	var telEngine *telemetry.Engine
-	if cfg.DataDir != "" {
-		catPath := filepath.Join(cfg.DataDir, "telemetry_catalog.json")
+	if a.Cfg.DataDir != "" {
+		catPath := filepath.Join(a.Cfg.DataDir, "telemetry_catalog.json")
 		if cat, err := telemetry.LoadCatalogFile(catPath); err == nil {
 			telEngine = telemetry.NewEngine(telemetry.Config{}, st, cat)
 			if err := telEngine.LoadFromStore(ctx); err != nil {
@@ -185,18 +402,18 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 		}
 	}
 
-	authSvc := auth.NewService(st, ipEx)
+	authSvc := auth.NewService(st, a.ipEx)
 	authSvc.SetCache(distCache)
 
-	ephCfg := syncsvc.DefaultEphemeralConfig(cfg.SyncSalt)
-	syncHandler := syncsvc.NewHandler(st, authSvc, ipEx, ephCfg)
+	ephCfg := syncsvc.DefaultEphemeralConfig(a.Cfg.SyncSalt)
+	syncHandler := syncsvc.NewHandler(st, authSvc, a.ipEx, ephCfg)
 	syncHandler.SetCache(distCache)
 
 	commSvc := community.NewService(st, community.NewDefaultFilter())
 	commSvc.SetCache(distCache)
 	commSvc.SetAnswerChecker(syncHandler.Delta)
 
-	errataSvc, err := errata.NewService(ctx, st, initialCourses)
+	errataSvc, err := errata.NewService(ctx, st, a.initialCourses)
 	if err != nil {
 		if telEngine != nil {
 			_ = telEngine.Stop(ctx)
@@ -210,56 +427,47 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 	adminHandler := admin.NewHandler(st, authSvc, commSvc, errataSvc, vaultSvc)
 	adminHandler.SetCache(distCache)
 
-	app := &AppServer{
-		Cfg:          cfg,
-		Store:        st,
-		Cache:        distCache,
-		Assets:       assetStore,
-		Auth:         authSvc,
-		Sync:         syncHandler,
-		Vault:        vaultSvc,
-		Community:    commSvc,
-		Errata:       errataSvc,
-		Telemetry:    telEngine,
-		startedAt:    time.Now(),
-		baseManifest: baseManifest,
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", app.handleHealthz)
-	mux.HandleFunc("GET /api/v1/manifest", app.handleManifest)
-
-	authSvc.RegisterRoutes(mux)
-	syncHandler.RegisterRoutes(mux)
-	vaultSvc.RegisterRoutes(mux, authSvc, ipEx)
-	commSvc.RegisterRoutes(mux, authSvc)
-	errataSvc.RegisterRoutes(mux, authSvc)
-	adminHandler.RegisterRoutes(mux)
+	apiMux := http.NewServeMux()
+	authSvc.RegisterRoutes(apiMux)
+	syncHandler.RegisterRoutes(apiMux)
+	vaultSvc.RegisterRoutes(apiMux, authSvc, a.ipEx)
+	commSvc.RegisterRoutes(apiMux, authSvc)
+	errataSvc.RegisterRoutes(apiMux, authSvc)
+	adminHandler.RegisterRoutes(apiMux)
 	if telEngine != nil {
-		telEngine.RegisterRoutes(mux, ipEx)
+		telEngine.RegisterRoutes(apiMux, a.ipEx)
 	}
-
-	// Unmatched /api/* returns structured 404 JSON instead of SPA index.html.
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "API 接口不存在")
 	})
 
-	// Static assets + /data/courses/* bundles + SPA fallback from RAM.
-	mux.Handle("/", assetStore.Handler(true))
-
-	app.Handler = httpx.Chain(
-		mux,
-		httpx.Recover,
-		httpx.SecurityHeaders,
-		httpx.CORS(httpx.CORSConfig{
-			AllowedOrigins:   cfg.AllowedOrigins,
+	rt := &ServerRuntime{
+		Store:          st,
+		Cache:          distCache,
+		Auth:           authSvc,
+		Sync:           syncHandler,
+		Vault:          vaultSvc,
+		Community:      commSvc,
+		Errata:         errataSvc,
+		Telemetry:      telEngine,
+		Admin:          adminHandler,
+		SQLitePath:     opts.SQLitePath,
+		MySQLDSN:       opts.MySQLDSN,
+		DBMaxOpen:      opts.DBMaxOpen,
+		RedisAddr:      opts.RedisAddr,
+		RedisPassword:  opts.RedisPassword,
+		RedisDB:        opts.RedisDB,
+		AllowedOrigins: append([]string(nil), opts.AllowedOrigins...),
+		handler:        apiMux,
+		corsWrap: httpx.CORS(httpx.CORSConfig{
+			AllowedOrigins:   opts.AllowedOrigins,
 			AllowCredentials: true,
 		}),
-	)
+	}
 
 	// Background sweeper for expired ephemeral 6-digit sync slots (in-memory mode).
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
-	app.sweeperCancel = sweepCancel
+	rt.sweeperCancel = sweepCancel
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -276,42 +484,105 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 	// Multi-node Redis Pub/Sub subscriber for instant <1ms cross-instance invalidation.
 	if distCache.Enabled() {
 		psCtx, psCancel := context.WithCancel(context.Background())
-		app.pubsubCancel = psCancel
+		rt.pubsubCancel = psCancel
 		if err := distCache.Subscribe(psCtx, func(_, payload string) {
-			app.handlePubSubEvent(payload)
+			handleRuntimePubSubEvent(rt, payload)
 		}); err != nil {
 			log.Printf("[WARN] redis pubsub subscribe failed: %v", err)
 		}
 	}
 
-	// Local admin control socket / loopback control endpoint for zero-downtime CLI cache refreshes.
-	if cfg.AdminSock != "" {
-		cs, err := startControlServer(cfg.AdminSock, ControlHooks{
-			ReloadAuth: func(uid int64) {
-				if uid > 0 {
-					authSvc.InvalidateUserCache(uid)
-				} else {
-					authSvc.InvalidateAllCache()
-				}
-			},
-			ReloadVault: func(c context.Context) error {
-				return vaultSvc.ReloadKeys(c)
-			},
-			ReloadPatches: func(c context.Context) error {
-				return errataSvc.RefreshAll(c)
-			},
-		})
-		if err != nil {
-			log.Printf("[WARN] admin control listener disabled (%s): %v", cfg.AdminSock, err)
-		} else {
-			app.control = cs
+	return rt, nil
+}
+
+func (a *AppServer) syncConvenienceFields(rt *ServerRuntime) {
+	a.Store = rt.Store
+	a.Cache = rt.Cache
+	a.Auth = rt.Auth
+	a.Sync = rt.Sync
+	a.Vault = rt.Vault
+	a.Community = rt.Community
+	a.Errata = rt.Errata
+	a.Telemetry = rt.Telemetry
+}
+
+// swapRuntime builds a brand-new ServerRuntime, optionally bootstraps the FIRST admin
+// (strictly refused if COUNT(admin) > 0), atomically swaps activeRuntime, and retires oldRT gracefully.
+func (a *AppServer) swapRuntime(ctx context.Context, target setup.ApplyTarget) (setup.ApplyOutcome, error) {
+	opts := runtimeBuildOpts{
+		SQLitePath:     target.SQLitePath,
+		MySQLDSN:       "",
+		DBMaxOpen:      target.DBMaxOpen,
+		RedisAddr:      target.RedisAddr,
+		RedisPassword:  target.RedisPassword,
+		RedisDB:        target.RedisDB,
+		AllowedOrigins: target.AllowedOrigins,
+	}
+	if target.DBDriver == "mysql" {
+		opts.MySQLDSN = target.MySQLDSN
+	}
+
+	newRT, err := a.buildRuntime(ctx, opts)
+	if err != nil {
+		return setup.ApplyOutcome{}, err
+	}
+
+	outcome := setup.ApplyOutcome{
+		DBDriver:     newRT.Store.Driver(),
+		RedisEnabled: newRT.Cache.Enabled(),
+	}
+
+	// SECURITY INVARIANT: Bootstrap initial admin ONLY when target DB has zero existing admins!
+	if target.AdminUsername != "" && target.AdminPassword != "" {
+		var adminCount int
+		if err := newRT.Store.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&adminCount); err != nil {
+			_ = newRT.Close(context.Background())
+			return setup.ApplyOutcome{}, fmt.Errorf("检查管理员状态失败: %w", err)
+		}
+		if adminCount == 0 {
+			if _, err := newRT.Auth.CreateUserCLI(ctx, target.AdminUsername, target.AdminPassword, target.AdminUsername, "", "admin"); err != nil {
+				_ = newRT.Close(context.Background())
+				return setup.ApplyOutcome{}, fmt.Errorf("创建初始管理员失败: %w", err)
+			}
+			outcome.AdminCreated = true
 		}
 	}
 
-	return app, nil
+	// Optional initial Vault passcode
+	if target.InitialVaultCode != "" {
+		if _, err := newRT.Vault.CreatePasscode(ctx, target.InitialVaultCode, target.InitialVaultScope, "初始化向导创建", 0, nil, nil); err == nil {
+			outcome.VaultPasscodeCreated = true
+		}
+	}
+
+	// Optional legacy upstream allowlist settings
+	if target.LegacyMayuanOrigin != "" {
+		_ = newRT.Store.SetSetting(ctx, "legacy_mayuan_origin", target.LegacyMayuanOrigin)
+	}
+	if target.LegacyXigaiOrigin != "" {
+		_ = newRT.Store.SetSetting(ctx, "legacy_xigai_origin", target.LegacyXigaiOrigin)
+	}
+
+	// Atomic lock-free runtime hot-swap!
+	oldRT := a.activeRuntime.Swap(newRT)
+	log.Printf("[INFO] live runtime hot-swapped: db=%s [%s], redis=%v, adminCreated=%v",
+		newRT.Store.Driver(), newRT.Store.MaskedTarget(), newRT.Cache.Enabled(), outcome.AdminCreated)
+
+	if oldRT != nil {
+		a.bgWG.Add(1)
+		go func() {
+			defer a.bgWG.Done()
+			time.Sleep(1500 * time.Millisecond)
+			cCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = oldRT.Close(cCtx)
+		}()
+	}
+
+	return outcome, nil
 }
 
-func (a *AppServer) handlePubSubEvent(payload string) {
+func handleRuntimePubSubEvent(rt *ServerRuntime, payload string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
@@ -319,66 +590,65 @@ func (a *AppServer) handlePubSubEvent(payload string) {
 	case strings.HasPrefix(payload, "patches:"):
 		course := strings.TrimPrefix(payload, "patches:")
 		if course == "" {
-			_ = a.Errata.RefreshAll(ctx)
+			_ = rt.Errata.RefreshAll(ctx)
 		} else {
-			_ = a.Errata.RefreshCourse(ctx, course)
+			_ = rt.Errata.RefreshCourse(ctx, course)
 		}
 	case payload == "vault:reload":
-		_ = a.Vault.ReloadKeys(ctx)
+		_ = rt.Vault.ReloadKeys(ctx)
 	case strings.HasPrefix(payload, "comments:"):
 		course := strings.TrimPrefix(payload, "comments:")
-		a.Community.InvalidateCourseCounts(course)
+		rt.Community.InvalidateCourseCounts(course)
 	case strings.HasPrefix(payload, "session:revoke:"):
 		if uid, err := strconv.ParseInt(strings.TrimPrefix(payload, "session:revoke:"), 10, 64); err == nil && uid > 0 {
-			a.Auth.InvalidateUserCache(uid)
+			rt.Auth.InvalidateUserCache(uid)
 		}
 	case strings.HasPrefix(payload, "session:revoke_token:"):
 		tok := strings.TrimPrefix(payload, "session:revoke_token:")
 		if tok != "" {
-			a.Auth.InvalidateTokenCache(tok)
+			rt.Auth.InvalidateTokenCache(tok)
 		}
 	}
 }
 
-// Close gracefully stops background workers, flushes telemetry, closes admin socket, cache, and DB pools.
+// Close gracefully stops control socket, waits for retiring runtimes, and closes the active runtime.
 func (a *AppServer) Close(ctx context.Context) error {
-	if a.pubsubCancel != nil {
-		a.pubsubCancel()
-	}
-	if a.sweeperCancel != nil {
-		a.sweeperCancel()
-	}
 	if a.control != nil {
 		a.control.Close(ctx)
 	}
-	if a.Telemetry != nil {
-		_ = a.Telemetry.Stop(ctx)
-	}
-	if a.Cache != nil {
-		_ = a.Cache.Close()
-	}
-	if a.Store != nil {
-		return a.Store.Close()
+	a.bgWG.Wait()
+	if rt := a.activeRuntime.Load(); rt != nil {
+		return rt.Close(ctx)
 	}
 	return nil
 }
 
 func (a *AppServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if err := a.Store.Ping(r.Context()); err != nil {
+	rt := a.activeRuntime.Load()
+	if rt == nil {
+		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"status":     "starting",
+			"version":    Version,
+			"needsSetup": a.Setup.IsOpen(),
+		})
+		return
+	}
+	if err := rt.Store.Ping(r.Context()); err != nil {
 		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"status":       "degraded",
 			"version":      Version,
-			"dbDriver":     a.Store.Driver(),
-			"redisEnabled": a.Cache != nil && a.Cache.Enabled(),
+			"dbDriver":     rt.Store.Driver(),
+			"redisEnabled": rt.Cache != nil && rt.Cache.Enabled(),
 			"storageMode":  "zstd-snapshot",
+			"needsSetup":   a.Setup.IsOpen(),
 			"error":        err.Error(),
 		})
 		return
 	}
 	redisOK := true
-	if a.Cache != nil && a.Cache.Enabled() {
-		if err := a.Cache.Ping(r.Context()); err != nil {
+	if rt.Cache != nil && rt.Cache.Enabled() {
+		if err := rt.Cache.Ping(r.Context()); err != nil {
 			redisOK = false
 		}
 	}
@@ -387,11 +657,12 @@ func (a *AppServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"status":       "ok",
 		"version":      Version,
 		"db":           "ok",
-		"dbDriver":     a.Store.Driver(),
-		"redisEnabled": a.Cache != nil && a.Cache.Enabled(),
+		"dbDriver":     rt.Store.Driver(),
+		"redisEnabled": rt.Cache != nil && rt.Cache.Enabled(),
 		"redisOk":      redisOK,
 		"storageMode":  "zstd-snapshot",
-		"telemetry":    a.Telemetry != nil,
+		"needsSetup":   a.Setup.IsOpen(),
+		"telemetry":    rt.Telemetry != nil,
 		"assets":       assetCount,
 		"assetsRawB":   rawB,
 		"assetsBrB":    brB,
@@ -400,19 +671,24 @@ func (a *AppServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *AppServer) handleManifest(w http.ResponseWriter, r *http.Request) {
+	needsSetup := a.Setup.IsOpen()
+	rt := a.activeRuntime.Load()
+
 	if a.baseManifest == nil {
 		httpx.WriteOK(w, map[string]any{
 			"version":     1,
 			"generatedAt": a.startedAt.UTC().Format(time.RFC3339),
+			"needsSetup":  needsSetup,
 			"courses":     []any{},
 		})
 		return
 	}
 
-	out := make(map[string]any, len(a.baseManifest))
+	out := make(map[string]any, len(a.baseManifest)+1)
 	for k, v := range a.baseManifest {
 		out[k] = v
 	}
+	out["needsSetup"] = needsSetup
 	if rawCourses, ok := a.baseManifest["courses"].([]any); ok {
 		courses := make([]any, 0, len(rawCourses))
 		for _, item := range rawCourses {
@@ -424,8 +700,8 @@ func (a *AppServer) handleManifest(w http.ResponseWriter, r *http.Request) {
 			for k, v := range cm {
 				cp[k] = v
 			}
-			if cid, ok := cp["id"].(string); ok && cid != "" {
-				cp["patchesVersion"] = a.Errata.CoursePatchVersion(cid)
+			if cid, ok := cp["id"].(string); ok && cid != "" && rt != nil {
+				cp["patchesVersion"] = rt.Errata.CoursePatchVersion(cid)
 			}
 			if u, ok := cp["bundleUrl"].(string); ok && u != "" {
 				cp["bundlePath"] = u
@@ -484,9 +760,10 @@ func runServe(cfg ServerConfig) error {
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
 
+	rt := app.Runtime()
 	cnt, rawB, brB, _ := app.Assets.Stats()
-	log.Printf("[INFO] sizheng %s listening on http://%s (db=%s [%s], redis=%v, storage=zstd-snapshot, assets=%d, raw=%.1fKiB, br=%.1fKiB)",
-		Version, addr, app.Store.Driver(), app.Store.MaskedTarget(), app.Cache.Enabled(), cnt, float64(rawB)/1024, float64(brB)/1024)
+	log.Printf("[INFO] sizheng %s listening on http://%s (db=%s [%s], redis=%v, needsSetup=%v, storage=zstd-snapshot, assets=%d, raw=%.1fKiB, br=%.1fKiB)",
+		Version, addr, rt.Store.Driver(), rt.Store.MaskedTarget(), rt.Cache.Enabled(), app.Setup.IsOpen(), cnt, float64(rawB)/1024, float64(brB)/1024)
 
 	errCh := make(chan error, 1)
 	go func() {

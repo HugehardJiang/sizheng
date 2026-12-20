@@ -20,7 +20,10 @@ function injectSwVersionPlugin(version: string, outDirName: string): Plugin {
       const assetsDir = resolve(__dirname, outDirName, 'assets');
       if (existsSync(assetsDir)) {
         const assetUrls = readdirSync(assetsDir)
-          .filter((name) => !name.toLowerCase().includes('admin'))
+          .filter((name) => {
+            const lower = name.toLowerCase();
+            return !lower.includes('admin') && !lower.includes('setup');
+          })
           .sort()
           .map((name) => `./assets/${name}`);
         content = content.replace(

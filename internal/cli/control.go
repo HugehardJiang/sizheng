@@ -22,6 +22,7 @@ type ControlHooks struct {
 	ReloadAuth    func(userID int64)
 	ReloadVault   func(ctx context.Context) error
 	ReloadPatches func(ctx context.Context) error
+	SetSetupOpen  func(open bool)
 }
 
 type controlServer struct {
@@ -89,6 +90,20 @@ func startControlServer(sockPath string, hooks ControlHooks) (*controlServer, er
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	mux.HandleFunc("POST /reload/setup-unlock", requireToken(func(w http.ResponseWriter, r *http.Request) {
+		if hooks.SetSetupOpen != nil {
+			hooks.SetSetupOpen(true)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true,"needsSetup":true}`))
+	}))
+	mux.HandleFunc("POST /reload/setup-lock", requireToken(func(w http.ResponseWriter, r *http.Request) {
+		if hooks.SetSetupOpen != nil {
+			hooks.SetSetupOpen(false)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true,"needsSetup":false}`))
 	}))
 	mux.HandleFunc("POST /reload/all", requireToken(func(w http.ResponseWriter, r *http.Request) {
 		if hooks.ReloadAuth != nil {

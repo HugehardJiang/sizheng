@@ -129,6 +129,7 @@ export function normalizeManifestPayload(raw: unknown): SiteManifest | null {
   return {
     version: typeof obj.version === 'number' ? obj.version : 1,
     generatedAt: typeof obj.generatedAt === 'string' ? obj.generatedAt : new Date().toISOString(),
+    ...(typeof obj.needsSetup === 'boolean' ? { needsSetup: obj.needsSetup } : {}),
     courses: coursesObj,
   };
 }
@@ -151,7 +152,7 @@ export async function fetchSiteManifest(): Promise<SiteManifest | null> {
       if (normalized) {
         await idbPut<CachedManifestRecord>(STORE_NAMES.KV, {
           key: MANIFEST_KV_KEY,
-          manifest: normalized,
+          manifest: { ...normalized, needsSetup: false },
           cachedAt: Date.now(),
         });
         return normalized;
@@ -170,7 +171,7 @@ export async function fetchSiteManifest(): Promise<SiteManifest | null> {
       if (normalized) {
         await idbPut<CachedManifestRecord>(STORE_NAMES.KV, {
           key: MANIFEST_KV_KEY,
-          manifest: normalized,
+          manifest: { ...normalized, needsSetup: false },
           cachedAt: Date.now(),
         });
         return normalized;

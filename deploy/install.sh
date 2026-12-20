@@ -74,6 +74,8 @@ usage() {
   logs                查看服务日志 (-n/--lines <N>, -f/--follow)
   restart             重启服务
   port <PORT>         修改监听端口并重启服务 (失败自动恢复原端口)
+  setup-status        查看首次访问图形化初始化向导状态
+  setup-reset         重置并重新开放图形化初始化向导 (无需重启服务)
   version             查看当前已安装版本
   uninstall           卸载服务 (默认保留 data/ 数据库; 添加 --purge-data 彻底删除)
   help                显示本帮助信息
@@ -167,7 +169,7 @@ validate_port() {
 parse_args() {
   if (($# > 0)) && [[ "$1" != -* ]]; then
     case "$1" in
-      install|update|uninstall|rollback|status|logs|restart|port|version|help)
+      install|update|uninstall|rollback|status|logs|restart|port|setup-status|setup-reset|version|help)
         COMMAND="$1"
         shift
         ;;
@@ -330,6 +332,8 @@ load_config() {
   CFG_REDIS_PASSWORD=""
   CFG_REDIS_DB=""
   CFG_DB_MAX_OPEN=""
+  CFG_SETUP_LOCKED=""
+  CFG_ALLOWED_ORIGINS=""
 
   if [[ -f "$CONFIG_FILE" ]]; then
     while IFS='=' read -r key val; do
@@ -354,6 +358,8 @@ load_config() {
         SIZHENG_REDIS_PASSWORD) CFG_REDIS_PASSWORD="$val" ;;
         SIZHENG_REDIS_DB) CFG_REDIS_DB="$val" ;;
         SIZHENG_DB_MAX_OPEN) CFG_DB_MAX_OPEN="$val" ;;
+        SIZHENG_SETUP_LOCKED) CFG_SETUP_LOCKED="$val" ;;
+        SIZHENG_ALLOWED_ORIGINS) CFG_ALLOWED_ORIGINS="$val" ;;
       esac
     done < "$CONFIG_FILE"
   fi
@@ -368,6 +374,14 @@ load_config() {
     REDIS_PASSWORD="${CLI_REDIS_PASSWORD:-${SIZHENG_REDIS_PASSWORD:-${CFG_REDIS_PASSWORD:-}}}"
     REDIS_DB="${CLI_REDIS_DB:-${SIZHENG_REDIS_DB:-${CFG_REDIS_DB:-0}}}"
     DB_MAX_OPEN="${CLI_DB_MAX_OPEN:-${SIZHENG_DB_MAX_OPEN:-${CFG_DB_MAX_OPEN:-64}}}"
+    ALLOWED_ORIGINS="${SIZHENG_ALLOWED_ORIGINS:-${CFG_ALLOWED_ORIGINS:-}}"
+    if [[ -n "$CFG_SETUP_LOCKED" ]]; then
+      SETUP_LOCKED="$CFG_SETUP_LOCKED"
+    elif [[ -n "$MYSQL_DSN" ]]; then
+      SETUP_LOCKED="1"
+    else
+      SETUP_LOCKED="0"
+    fi
   else
     PORT="${CLI_PORT:-${CFG_PORT:-${SIZHENG_PORT:-$DEFAULT_PORT}}}"
     HOST="${CLI_HOST:-${CFG_HOST:-${SIZHENG_HOST:-$DEFAULT_HOST}}}"
@@ -378,6 +392,8 @@ load_config() {
     REDIS_PASSWORD="${CLI_REDIS_PASSWORD:-${CFG_REDIS_PASSWORD:-${SIZHENG_REDIS_PASSWORD:-}}}"
     REDIS_DB="${CLI_REDIS_DB:-${CFG_REDIS_DB:-${SIZHENG_REDIS_DB:-0}}}"
     DB_MAX_OPEN="${CLI_DB_MAX_OPEN:-${CFG_DB_MAX_OPEN:-${SIZHENG_DB_MAX_OPEN:-64}}}"
+    ALLOWED_ORIGINS="${CFG_ALLOWED_ORIGINS:-${SIZHENG_ALLOWED_ORIGINS:-}}"
+    SETUP_LOCKED="${CFG_SETUP_LOCKED:-1}"
   fi
 
   validate_port "$PORT"
@@ -394,6 +410,7 @@ HOST=${HOST}
 REPO=${REPO}
 GH_PROXY=$(sh_quote "$GH_PROXY")
 SIZHENG_DIR=$(sh_quote "$INSTALL_DIR")
+SIZHENG_CONFIG_FILE=$(sh_quote "$CONFIG_FILE")
 SIZHENG_DB=$(sh_quote "$DB_PATH")
 SIZHENG_DATA_DIR=$(sh_quote "${CURRENT_LINK}/built")
 SIZHENG_WEB_DIR=$(sh_quote "${CURRENT_LINK}/web")
@@ -403,6 +420,8 @@ SIZHENG_REDIS_ADDR=$(sh_quote "$REDIS_ADDR")
 SIZHENG_REDIS_PASSWORD=$(sh_quote "$REDIS_PASSWORD")
 SIZHENG_REDIS_DB=${REDIS_DB}
 SIZHENG_DB_MAX_OPEN=${DB_MAX_OPEN}
+SIZHENG_ALLOWED_ORIGINS=$(sh_quote "$ALLOWED_ORIGINS")
+SIZHENG_SETUP_LOCKED=${SETUP_LOCKED}
 EOF
   )
   chmod 600 "$tmp_cfg"
@@ -518,7 +537,7 @@ EnvironmentFile=${CONFIG_FILE}
 WorkingDirectory=${INSTALL_DIR}
 RuntimeDirectory=${APP_NAME}
 RuntimeDirectoryMode=0750
-ExecStart=${CURRENT_LINK}/sizheng serve --host \${HOST} --port \${PORT} --db \${SIZHENG_DB} --data-dir ${CURRENT_LINK}/built --web-dir ${CURRENT_LINK}/web --admin-sock \${SIZHENG_ADMIN_SOCK}
+ExecStart=${CURRENT_LINK}/sizheng serve --host \${HOST} --port \${PORT} --db \${SIZHENG_DB} --data-dir ${CURRENT_LINK}/built --web-dir ${CURRENT_LINK}/web --admin-sock \${SIZHENG_ADMIN_SOCK} --config ${CONFIG_FILE}
 LimitNOFILE=65536
 Restart=on-failure
 RestartSec=3
@@ -554,6 +573,7 @@ start_or_restart_service() {
         --data-dir "${CURRENT_LINK}/built" \
         --web-dir "${CURRENT_LINK}/web" \
         --admin-sock "$ADMIN_SOCK" \
+        --config "$CONFIG_FILE" \
         </dev/null >>"$LOG_FILE" 2>&1 &
       printf '%s\n' "$!" > "$PID_FILE"
     )
@@ -720,8 +740,14 @@ print_success_summary() {
     echo "运行模式: 用户态后台进程 (PID: $(cat "$PID_FILE" 2>/dev/null || echo '-'))"
   fi
   echo "健康检查: http://127.0.0.1:${PORT}/healthz"
+  if [[ "${SETUP_LOCKED:-1}" == "0" ]]; then
+    echo ""
+    echo "首次访问 http://<服务器IP>:${PORT} 将自动弹出图形化初始化向导，保存后自动锁定；"
+    echo "后续可执行 sizheng setup reset 重新开放向导。"
+  fi
   echo ""
   echo "常用管理命令:"
+  echo "  sizheng setup reset                   重新开放图形化初始化向导 (零停机热生效)"
   echo "  sizheng user create <name> --admin    创建管理员账号 (仅 CLI 可提权)"
   echo "  sizheng vault add <code> --scope all  添加冲刺资料口令"
   echo "  sizheng backup /path/to/backup.db     在线热备份 SQLite 数据库"
@@ -1013,6 +1039,16 @@ cmd_version() {
   fi
 }
 
+cmd_setup_status() {
+  [[ -x "${CURRENT_LINK}/sizheng" ]] || die "未检测到现有安装 (${INSTALL_DIR})。"
+  "${CURRENT_LINK}/sizheng" setup status --config "$CONFIG_FILE"
+}
+
+cmd_setup_reset() {
+  [[ -x "${CURRENT_LINK}/sizheng" ]] || die "未检测到现有安装 (${INSTALL_DIR})。"
+  "${CURRENT_LINK}/sizheng" setup reset --config "$CONFIG_FILE" --admin-sock "$ADMIN_SOCK" -y
+}
+
 cmd_uninstall() {
   local warn_msg="将保留数据目录 ${DATA_DIR}"
   if ((PURGE_DATA == 1)); then
@@ -1076,6 +1112,8 @@ main() {
     logs) cmd_logs ;;
     restart) cmd_restart ;;
     port) cmd_port ;;
+    setup-status) cmd_setup_status ;;
+    setup-reset) cmd_setup_reset ;;
     version) cmd_version ;;
     uninstall) cmd_uninstall ;;
     *) die "未知命令: $COMMAND" ;;

@@ -19,7 +19,7 @@
 
 支持任意主流 Linux 发行版（`amd64` / `arm64`，Ubuntu / Debian / CentOS / Rocky / Alpine / WSL2），**零 Python / Node.js 外部依赖**，仅需 `curl`（或 `wget`）与 `tar`。
 
-### 1. 单机零依赖安装（默认 SQLite WAL）
+### 1. 单机零依赖安装 & 首次访问图形化初始化向导（推荐）
 
 ```bash
 # 默认监听 17890 端口（放行 17890/tcp 或接入 Caddy / Nginx 反代即可访问）
@@ -30,6 +30,18 @@ curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/i
 
 ```bash
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash -s -- --mirror https://gh-proxy.com/
+```
+
+安装完成后，**首次打开站点首页 `http://<服务器IP>:17890` 将自动弹出「初始化配置向导」**：
+- 支持傻瓜式可视化切换 **SQLite 轻量单机** 或 **MySQL 5.7/8.0 + Redis 生产加速**，实时点击「测试连接」显示延迟；
+- 可选一键创建首个管理员账号（若目标数据库已存在管理员则自动跳过，严格守住 Web 端防提权红线）与首批冲刺口令；
+- 点击「保存生效并锁定配置入口」后，服务端通过 `atomic.Pointer` **零停机热切换引擎**并自动将所有 `/api/v1/setup/*` 永久锁定为 `404`。
+- 如需修改数据库或 Redis 配置，在服务器命令行执行一键热解锁即可再次进入向导（无需重启服务）：
+
+```bash
+sudo sizheng setup status   # 查看当前向导锁定状态与生效引擎
+sudo sizheng setup reset    # 重新开放图形化向导（保存后再次自动锁定为 404）
+sudo sizheng setup lock     # 手动立即锁定向导入口
 ```
 
 ### 2. 高并发生产模式安装（MySQL 5.7/8.0 + Redis）
