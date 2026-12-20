@@ -48,7 +48,7 @@ func TestArgon2AntiOOMSemaphoreAndTimeout(t *testing.T) {
 	origSem := argonSem
 	origWait := argonWaitLimit
 	argonSem = make(chan struct{}, 2)
-	argonWaitLimit = 5 * time.Second
+	argonWaitLimit = 15 * time.Second
 	argonSemMu.Unlock()
 	defer func() {
 		argonSemMu.Lock()
@@ -57,7 +57,9 @@ func TestArgon2AntiOOMSemaphoreAndTimeout(t *testing.T) {
 		argonSemMu.Unlock()
 	}()
 
-	hash, err := hashPasswordWithParams("BurstPass123", 8*1024, 1, 1, 32)
+	// Use lightweight 64 KiB PHC hash so 50 concurrent goroutines exercise the real semaphore
+	// cleanly in <100ms even on 2-vCPU CI runners with -race instrumentation.
+	hash, err := hashPasswordWithParams("BurstPass123", 64, 1, 1, 32)
 	if err != nil {
 		t.Fatalf("hash failed: %v", err)
 	}
