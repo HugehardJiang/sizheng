@@ -1,0 +1,95 @@
+import { KeyRound, MessageSquare, Shield, Users, Wrench } from 'lucide-react';
+import React, { useState } from 'react';
+import { Badge, Dialog, InlineAlert, SmoothTabs, type SmoothTabItem } from '../../components/bui';
+import type { CourseConfig } from '../../courses';
+import type { CourseId, Question } from '../../types';
+import { useAuth } from '../auth/AuthContext';
+import { AdminCommentsTab } from './AdminCommentsTab';
+import { AdminErrataTab } from './AdminErrataTab';
+import { AdminUsersTab } from './AdminUsersTab';
+import { AdminVaultTab } from './AdminVaultTab';
+
+export interface AdminWorkbenchProps {
+  open: boolean;
+  onClose: () => void;
+  courses?: readonly CourseConfig[];
+  getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
+  onPatchesChanged?: (courseId: CourseId) => void | Promise<void>;
+}
+
+type AdminTabId = 'errata' | 'comments' | 'vault' | 'users';
+
+const ADMIN_TABS: SmoothTabItem[] = [
+  { id: 'errata', title: '错题纠错与热补丁', icon: Wrench },
+  { id: 'comments', title: '评论审核', icon: MessageSquare },
+  { id: 'vault', title: '冲刺口令管理', icon: KeyRound },
+  { id: 'users', title: '用户与配置', icon: Users },
+];
+
+export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
+  open,
+  onClose,
+  getQuestionById,
+  onPatchesChanged,
+}) => {
+  const { user, isAdmin } = useAuth();
+  const [activeTab, setActiveTab] = useState<AdminTabId>('errata');
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="xl"
+      className="max-w-5xl"
+      title={
+        <span className="flex items-center gap-2">
+          <Shield aria-hidden="true" className="size-4 text-zinc-700 dark:text-zinc-300" />
+          <span>布谷思政通 · 管理工作台</span>
+          <Badge variant="outline" size="sm">
+            Admin
+          </Badge>
+        </span>
+      }
+      description={
+        user
+          ? `当前管理员：${user.displayName || user.username} (@${user.username}) · 所有变更毫秒级生效`
+          : undefined
+      }
+    >
+      <div className="space-y-4 p-4 sm:p-5">
+        {!isAdmin ? (
+          <InlineAlert
+            tone="danger"
+            title="无管理权限"
+            description="仅管理员账号可访问工作台。如需赋权，请在服务器终端运行 sizheng user role <username> admin。"
+          />
+        ) : (
+          <>
+            <div className="flex justify-start overflow-x-auto pb-0.5">
+              <SmoothTabs
+                items={ADMIN_TABS}
+                value={activeTab}
+                onChange={(id) => setActiveTab(id as AdminTabId)}
+                label="管理工作台模块"
+              />
+            </div>
+
+            <div className="min-h-[420px]">
+              {activeTab === 'errata' && (
+                <AdminErrataTab
+                  getQuestionById={getQuestionById}
+                  onPatchesChanged={onPatchesChanged}
+                />
+              )}
+              {activeTab === 'comments' && <AdminCommentsTab />}
+              {activeTab === 'vault' && <AdminVaultTab />}
+              {activeTab === 'users' && <AdminUsersTab />}
+            </div>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+};
+
+export default AdminWorkbench;

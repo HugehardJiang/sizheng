@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-20T07:14:30Z",
+  "courses": [
+    {
+      "id": "mayuan",
+      "name": "马克思主义基本原理",
+      "shortName": "马原",
+      "bundleHash": "aaec1a62733d",
+      "bundleUrl": "/data/courses/mayuan/bundle.aaec1a62733d.json",
+      "bundleBytes": 1962306,
+      "vaultHash": "cba98ae4855a",
+      "vaultUrl": "/data/courses/mayuan/vault.cba98ae4855a.enc.json",
+      "vaultBytes": 71824,
+      "questionCount": 1826,
+      "totalQuestions": 1826,
+      "curatedCount": 296,
+      "vaultQuestionCount": 120,
+      "patchesVersion": 0
+    },
+    {
+      "id": "xigai",
+      "name": "习近平新时代中国特色社会主义思想概论",
+      "shortName": "习概",
+      "bundleHash": "1fb26ff6e257",
+      "bundleUrl": "/data/courses/xigai/bundle.1fb26ff6e257.json",
+      "bundleBytes": 5085257,
+      "vaultHash": "2ad8b3f737d1",
+      "vaultUrl": "/data/courses/xigai/vault.2ad8b3f737d1.enc.json",
+      "vaultBytes": 92616,
+      "questionCount": 4727,
+      "totalQuestions": 4727,
+      "curatedCount": 560,
+      "vaultQuestionCount": 250,
+      "patchesVersion": 0
+    }
+  ]
+}

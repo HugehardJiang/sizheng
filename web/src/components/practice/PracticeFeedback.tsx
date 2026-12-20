@@ -1,0 +1,450 @@
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  Lightbulb,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { FOCUS_RING } from '../../lib/motion';
+import { cn } from '../../lib/utils';
+import type {
+  DisputedQuestionInfo,
+  Question,
+  QuestionTelemetryStat,
+  QuestionValueReason,
+  QuestionVote,
+  SectionNote,
+} from '../../types';
+import { gradeMultipleChoice } from '../../utils/examGenerator';
+import { parseClozeSegments } from '../../utils/notesLoader';
+import { getMatchedNotePoints } from '../../utils/questionUtils';
+import { Badge, Button, InlineAlert } from '../bui';
+
+export interface GradedState {
+  selected: string[];
+  isCorrect: boolean;
+  durationSec: number;
+  removedFromWrongBook?: boolean;
+  awaitingSpacedConfirm?: boolean;
+  spacedRemainingMin?: number;
+}
+
+interface PracticeFeedbackProps {
+  question: Question;
+  graded: GradedState;
+  sectionNote: SectionNote | undefined;
+  telemetryStat?: QuestionTelemetryStat;
+  userVote?: QuestionVote | null;
+  telemetryEnabled?: boolean;
+  disputedInfo?: DisputedQuestionInfo;
+  actionExtra?: React.ReactNode;
+  footerSlot?: React.ReactNode;
+  onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
+  onJumpToNote?: (sectionId: string, pointId?: string) => void;
+}
+
+const VALUE_REASON_LABELS: Record<QuestionValueReason, string> = {
+  consensus_trash: '多人标记低质',
+  negative_disc: '区分度偏低',
+  trivial: '送分水题',
+  consensus_gem: '高赞绝世好题',
+  high_disc: '高区分度好题',
+};
+
+export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
+  question,
+  graded,
+  sectionNote,
+  telemetryStat,
+  userVote = null,
+  telemetryEnabled = true,
+  disputedInfo,
+  actionExtra,
+  footerSlot,
+  onVoteQuestion,
+  onJumpToNote,
+}) => {
+  const [showNoteDrawer, setShowNoteDrawer] = useState(false);
+
+  const isJudge = question.type === 'judge';
+  const isInstant = question.type === 'single' || isJudge;
+  const multiResult =
+    question.type === 'multiple' ? gradeMultipleChoice(graded.selected, question.answer) : null;
+
+  const optionTextByKey = useMemo(
+    () => new Map(question.options.map((o) => [o.key, o.text])),
+    [question.options],
+  );
+
+  const relevantPoints = useMemo(() => {
+    if (!sectionNote) return [];
+    return getMatchedNotePoints(question, sectionNote);
+  }, [question, sectionNote]);
+
+  const formatSelectedDisplay = (keys: string[]) => {
+    if (isJudge) return keys[0] === 'T' ? '对' : keys[0] === 'F' ? '错' : keys.join('');
+    return keys.join('');
+  };
+
+  const tone = graded.isCorrect
+    ? 'success'
+    : multiResult?.status === 'missed'
+      ? 'warning'
+      : 'danger';
+
+  const statusTitle = graded.isCorrect
+    ? '回答正确'
+    : isInstant
+      ? '回答错误'
+      : multiResult?.status === 'missed'
+        ? `漏选（少选 ${multiResult.missingKeys.join('、')}）`
+        : multiResult?.status === 'missed_and_wrong'
+          ? `错选 ${multiResult.wrongKeys.join('、')} 且漏选 ${multiResult.missingKeys.join('、')}`
+          : `错选（多选 ${multiResult?.wrongKeys.join('、')}）`;
+
+  const targetPointId = relevantPoints[0]?.id;
+
+  return (
+    <InlineAlert
+      tone={tone}
+      className="mt-5"
+      title={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>{statusTitle}</span>
+            {disputedInfo && (
+              <Badge
+                variant="warning"
+                size="sm"
+                title={`已有 ${disputedInfo.reportCount} 位同学反馈本题存在争议，管理员核实中`}
+                className="gap-1"
+              >
+                <AlertTriangle aria-hidden="true" className="size-3" />
+                <span>争议核实中</span>
+              </Badge>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-xs font-medium">
+            <Badge variant="outline" size="sm">
+              参考答案 <span className="bui-mono ml-1 font-semibold">{question.answerStr}</span>
+            </Badge>
+            <span className="text-zinc-500 dark:text-zinc-400">
+              已选{' '}
+              <span className="bui-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                {formatSelectedDisplay(graded.selected)}
+              </span>
+            </span>
+          </div>
+        </div>
+      }
+      action={
+        relevantPoints.length > 0 || onJumpToNote || actionExtra ? (
+          <>
+            {relevantPoints.length > 0 && (
+              <Button
+                variant="outline"
+                size="xs"
+                aria-expanded={showNoteDrawer}
+                onClick={() => setShowNoteDrawer((v) => !v)}
+                className="gap-1.5"
+              >
+                <BookOpen aria-hidden="true" className="size-3.5" />
+                <span>{showNoteDrawer ? '收起对应背诵点' : '展开对应背诵点'}</span>
+                {showNoteDrawer ? (
+                  <ChevronUp aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <ChevronDown aria-hidden="true" className="size-3.5" />
+                )}
+              </Button>
+            )}
+            {onJumpToNote && (
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => onJumpToNote(question.sectionId, targetPointId)}
+                className="gap-1"
+              >
+                <span>跳转原节背诵</span>
+                <ArrowUpRight aria-hidden="true" className="size-3.5" />
+              </Button>
+            )}
+            {actionExtra}
+          </>
+        ) : undefined
+      }
+    >
+      <div className="mt-2 space-y-2 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
+        {/* Multiple-choice distractor / missed option breakdown */}
+        {multiResult && !multiResult.isCorrect && (
+          <div className="space-y-1 border-t border-zinc-200/70 pt-2 dark:border-zinc-800/80">
+            {multiResult.missingKeys.length > 0 && (
+              <p>
+                <span className="font-semibold text-orange-700 dark:text-orange-300">
+                  漏选应选：
+                </span>
+                {multiResult.missingKeys
+                  .map((k) => `${k}.${optionTextByKey.get(k) ?? ''}`)
+                  .join('；')}
+              </p>
+            )}
+            {multiResult.wrongKeys.length > 0 && (
+              <p>
+                <span className="font-semibold text-rose-700 dark:text-rose-300">误选排除：</span>
+                {multiResult.wrongKeys
+                  .map((k) => `${k}.${optionTextByKey.get(k) ?? ''}`)
+                  .join('；')}
+              </p>
+            )}
+          </div>
+        )}
+
+        {question.explanation && (
+          <div className="rounded-xl border border-zinc-200/80 bg-white/75 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
+            <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+              <Lightbulb aria-hidden="true" className="size-3.5 text-amber-500" />
+              <span>题目解析</span>
+            </div>
+            <p className="text-[13px] leading-6 text-zinc-700 dark:text-zinc-300">
+              {question.explanation}
+            </p>
+          </div>
+        )}
+
+        {question.answerNote && (
+          <div className="flex items-start gap-1.5">
+            <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-zinc-500" />
+            <span>{question.answerNote}</span>
+          </div>
+        )}
+
+        {graded.removedFromWrongBook && (
+          <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+            跨时段巩固通过，本题已转入「已掌握（历史错题）」，随时可回看复盘。
+          </p>
+        )}
+
+        {graded.awaitingSpacedConfirm && (
+          <p className="font-medium text-amber-700 dark:text-amber-300">
+            短期已记住！为避免瞬时印象，{graded.spacedRemainingMin ?? 30} 分钟后再答对 1
+            次将自动转入「已掌握」（也可在错题本手动标记）。
+          </p>
+        )}
+
+        {telemetryStat && (
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <BarChart3
+                  aria-hidden="true"
+                  className="size-3.5 text-zinc-500 dark:text-zinc-400"
+                />
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">全站答题统计</span>
+                <Badge
+                  variant={
+                    telemetryStat.accuracy < 45
+                      ? 'danger'
+                      : telemetryStat.accuracy < 65
+                        ? 'warning'
+                        : telemetryStat.accuracy < 82
+                          ? 'subtle'
+                          : 'success'
+                  }
+                  size="sm"
+                >
+                  {telemetryStat.accuracy < 45
+                    ? '高危易错'
+                    : telemetryStat.accuracy < 65
+                      ? '偏难'
+                      : telemetryStat.accuracy < 82
+                        ? '中等'
+                        : '掌握度高'}
+                </Badge>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                <span>
+                  正确率{' '}
+                  <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
+                    {telemetryStat.accuracy}%
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{telemetryStat.n} 人首答</span>
+                {telemetryStat.avgSec > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>均时 {telemetryStat.avgSec}s</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {telemetryStat.topTrap && (
+              <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                {telemetryStat.topTrap.kind === 'missed'
+                  ? `高频漏选：选项 ${telemetryStat.topTrap.key}（${telemetryStat.topTrap.pct}% 同学漏选）`
+                  : `最易误选：选项 ${
+                      isJudge
+                        ? telemetryStat.topTrap.key === 'T'
+                          ? '对'
+                          : '错'
+                        : telemetryStat.topTrap.key
+                    }（${telemetryStat.topTrap.pct}% 同学误选）`}
+              </p>
+            )}
+
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+              {question.options.map((opt) => {
+                const pct = telemetryStat.optionDist[opt.key] ?? 0;
+                const isAnsOpt = question.answer.includes(opt.key);
+                const optLabel = isJudge ? (opt.key === 'T' ? '对' : '错') : opt.key;
+                return (
+                  <div key={opt.key} className="space-y-0.5 text-[11px] tabular-nums">
+                    <div className="flex items-center justify-between text-zinc-600 dark:text-zinc-400">
+                      <span
+                        className={
+                          isAnsOpt ? 'font-semibold text-emerald-700 dark:text-emerald-400' : ''
+                        }
+                      >
+                        {optLabel}
+                      </span>
+                      <span>{pct}%</span>
+                    </div>
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+                      <div
+                        className={
+                          isAnsOpt
+                            ? 'h-full rounded-full bg-emerald-500 dark:bg-emerald-400'
+                            : 'h-full rounded-full bg-zinc-400 dark:bg-zinc-600'
+                        }
+                        style={{ width: `${Math.min(100, pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {onVoteQuestion && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-white/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                题目质量评价
+              </span>
+              {telemetryStat?.valueTier === 'gem' ? (
+                <Badge variant="success" size="sm" className="gap-1">
+                  <Sparkles aria-hidden="true" className="size-3" />
+                  <span>
+                    绝世好题 · {telemetryStat.valueScore}分
+                    {telemetryStat.valueReason
+                      ? `（${VALUE_REASON_LABELS[telemetryStat.valueReason]}）`
+                      : ''}
+                  </span>
+                </Badge>
+              ) : telemetryStat?.valueTier === 'low' ? (
+                <Badge variant="warning" size="sm">
+                  低价值题 · {telemetryStat.valueScore}分
+                  {telemetryStat.valueReason
+                    ? `（${VALUE_REASON_LABELS[telemetryStat.valueReason]}）`
+                    : ''}
+                </Badge>
+              ) : telemetryStat?.valueScore !== undefined ? (
+                <Badge variant="subtle" size="sm">
+                  题目价值 {telemetryStat.valueScore} 分
+                </Badge>
+              ) : (
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {telemetryEnabled
+                    ? '数据积累中，你的评价将用于生成题目价值榜'
+                    : '匿名遥测已关闭，评价仅本地保存'}
+                </span>
+              )}
+              {(telemetryStat?.gemCount ?? 0) + (telemetryStat?.trashCount ?? 0) >= 3 && (
+                <span className="text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                  好题 {telemetryStat?.gemCount ?? 0} · 垃圾 {telemetryStat?.trashCount ?? 0}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={userVote === 'gem'}
+                onClick={() =>
+                  onVoteQuestion(question.id, userVote === 'gem' ? 'none' : 'gem', graded)
+                }
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors duration-150',
+                  userVote === 'gem'
+                    ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950'
+                    : 'border-zinc-200 bg-white text-zinc-700 hover:border-emerald-300 hover:text-emerald-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-emerald-700 dark:hover:text-emerald-300',
+                  FOCUS_RING,
+                )}
+              >
+                <ThumbsUp aria-hidden="true" className="size-3" />
+                <span>绝世好题</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={userVote === 'trash'}
+                onClick={() =>
+                  onVoteQuestion(question.id, userVote === 'trash' ? 'none' : 'trash', graded)
+                }
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors duration-150',
+                  userVote === 'trash'
+                    ? 'border-rose-600 bg-rose-600 text-white dark:border-rose-500 dark:bg-rose-500 dark:text-white'
+                    : 'border-zinc-200 bg-white text-zinc-700 hover:border-rose-300 hover:text-rose-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-rose-700 dark:hover:text-rose-300',
+                  FOCUS_RING,
+                )}
+              >
+                <ThumbsDown aria-hidden="true" className="size-3" />
+                <span>垃圾题</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showNoteDrawer && relevantPoints.length > 0 && (
+          <div className="bui-enter space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3.5 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">
+            {relevantPoints.map((pt) => (
+              <div key={pt.id}>
+                <div className="text-xs font-semibold text-zinc-950 dark:text-zinc-50">
+                  {pt.heading}
+                </div>
+                <p className="mt-1 text-xs leading-6 text-zinc-600 dark:text-zinc-400">
+                  {parseClozeSegments(pt.id, pt.content).map((seg) =>
+                    seg.type === 'text' ? (
+                      <React.Fragment key={seg.key}>{seg.value}</React.Fragment>
+                    ) : (
+                      <span
+                        key={seg.key}
+                        className="mx-0.5 inline rounded-[4px] bg-zinc-100 px-1 py-0.5 font-medium text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
+                      >
+                        {seg.value}
+                      </span>
+                    ),
+                  )}
+                </p>
+              </div>
+            ))}
+            {sectionNote?.mnemonics && sectionNote.mnemonics.length > 0 && (
+              <div className="border-l-2 border-zinc-300 pl-2.5 text-[11px] text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+                速记：{sectionNote.mnemonics[0]}
+              </div>
+            )}
+          </div>
+        )}
+        {footerSlot && <div className="pt-1">{footerSlot}</div>}
+      </div>
+    </InlineAlert>
+  );
+};

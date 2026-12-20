@@ -1,0 +1,558 @@
+package vault
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"sizheng/internal/httpx"
+	"sizheng/internal/store"
+)
+
+const settingVaultHMACSecret = "vault_hmac_secret"
+
+var (
+	ErrInvalidPasscode   = errors.New("口令无效、已停用、已过期或已达到激活上限")
+	ErrPasscodeDuplicate = errors.New("该冲刺口令已存在")
+	ErrPasscodeNotFound  = errors.New("冲刺口令不存在")
+	ErrInvalidScope      = errors.New("口令适用范围无效")
+	ErrEmptyPasscode     = errors.New("口令长度需在 4-64 位之间")
+)
+
+var validScopes = map[string]bool{
+	"all":     true,
+	"mayuan":  true,
+	"xigai":   true,
+	"shigang": true,
+	"maogai":  true,
+	"sixiu":   true,
+}
+
+// PasscodeDTO represents an admin-managed dynamic vault passcode (never exposing the raw secret).
+type PasscodeDTO struct {
+	ID          int64  `json:"id"`
+	CodePreview string `json:"codePreview"`
+	Scope       string `json:"scope"`
+	Label       string `json:"label"`
+	Enabled     bool   `json:"enabled"`
+	MaxUses     int    `json:"maxUses"`
+	UsedCount   int    `json:"usedCount"`
+	ExpiresAt   *int64 `json:"expiresAt"`
+	CreatedBy   *int64 `json:"createdBy,omitempty"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
+// UnlockResult is returned to clients on successful passcode verification.
+type UnlockResult struct {
+	Scope           string            `json:"scope"`
+	RawKeys         map[string]string `json:"rawKeys"`
+	UnlockedCourses []string          `json:"unlockedCourses"`
+}
+
+// Service manages Envelope DEK storage and dynamic admin-managed vault passcodes.
+type Service struct {
+	store    *store.Store
+	hmacKey  []byte
+	unlockRL *httpx.SlidingWindowLimiter
+
+	mu   sync.RWMutex
+	keys map[string]string // courseID -> rawKeyB64
+}
+
+// NewService initializes the Vault service, loading or creating the persistent HMAC secret and loading vault_keys.
+func NewService(ctx context.Context, st *store.Store, envSecret string) (*Service, error) {
+	secret := strings.TrimSpace(envSecret)
+	if secret == "" {
+		existing, err := st.GetSetting(ctx, settingVaultHMACSecret, "")
+		if err != nil {
+			return nil, err
+		}
+		if existing != "" {
+			secret = existing
+		} else {
+			buf := make([]byte, 32)
+			if _, err := rand.Read(buf); err != nil {
+				return nil, fmt.Errorf("vault: generate secret: %w", err)
+			}
+			secret = hex.EncodeToString(buf)
+			// Persist atomically with INSERT OR IGNORE so concurrent CLI/server calls converge on one secret.
+			_, err = st.WriteDB.ExecContext(ctx, `
+				INSERT OR IGNORE INTO app_settings (key, value, updated_at_ms)
+				VALUES (?, ?, ?)
+			`, settingVaultHMACSecret, secret, time.Now().UnixMilli())
+			if err != nil {
+				return nil, err
+			}
+			secret, err = st.GetSetting(ctx, settingVaultHMACSecret, secret)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	svc := &Service{
+		store:    st,
+		hmacKey:  []byte(secret),
+		unlockRL: httpx.NewSlidingWindowLimiter(10, time.Minute, 65536),
+		keys:     make(map[string]string),
+	}
+	if err := svc.ReloadKeys(ctx); err != nil {
+		return nil, err
+	}
+	return svc, nil
+}
+
+// SyncDEKsFromFile reads data/built/vault_deks.json (emitted by sizheng-pack) and upserts into vault_keys.
+func (s *Service) SyncDEKsFromFile(ctx context.Context, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var doc struct {
+		Keys map[string]struct {
+			CourseID  string `json:"courseId"`
+			RawKeyB64 string `json:"rawKeyB64"`
+			VaultHash string `json:"vaultHash"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse vault_deks.json: %w", err)
+	}
+	nowMs := time.Now().UnixMilli()
+	err = s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		for cid, entry := range doc.Keys {
+			courseID := entry.CourseID
+			if courseID == "" {
+				courseID = cid
+			}
+			if courseID == "" || entry.RawKeyB64 == "" {
+				continue
+			}
+			_, err := tx.ExecContext(ctx, `
+				INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT(course_id) DO UPDATE SET
+					raw_key_b64 = excluded.raw_key_b64,
+					vault_hash = excluded.vault_hash,
+					updated_at_ms = excluded.updated_at_ms
+			`, courseID, entry.RawKeyB64, entry.VaultHash, nowMs)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return s.ReloadKeys(ctx)
+}
+
+// UpsertKey inserts or updates a single course DEK (useful for tests & CLI).
+func (s *Service) UpsertKey(ctx context.Context, courseID, rawKeyB64, vaultHash string) error {
+	nowMs := time.Now().UnixMilli()
+	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO vault_keys (course_id, raw_key_b64, vault_hash, updated_at_ms)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT(course_id) DO UPDATE SET
+				raw_key_b64 = excluded.raw_key_b64,
+				vault_hash = excluded.vault_hash,
+				updated_at_ms = excluded.updated_at_ms
+		`, courseID, rawKeyB64, vaultHash, nowMs)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return s.ReloadKeys(ctx)
+}
+
+// ReloadKeys refreshes the in-memory DEK cache from vault_keys.
+func (s *Service) ReloadKeys(ctx context.Context) error {
+	rows, err := s.store.ReadDB.QueryContext(ctx, `SELECT course_id, raw_key_b64 FROM vault_keys`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	next := make(map[string]string)
+	for rows.Next() {
+		var cid, key string
+		if err := rows.Scan(&cid, &key); err != nil {
+			return err
+		}
+		next[cid] = key
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.keys = next
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Service) hashPasscode(code string) string {
+	norm := strings.TrimSpace(code)
+	mac := hmac.New(sha256.New, s.hmacKey)
+	mac.Write([]byte(norm))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func maskPasscode(code string) string {
+	runes := []rune(strings.TrimSpace(code))
+	n := len(runes)
+	if n <= 4 {
+		return "****"
+	}
+	if n <= 6 {
+		return string(runes[:2]) + "***" + string(runes[n-1:])
+	}
+	return string(runes[:2]) + "****" + string(runes[n-2:])
+}
+
+// Unlock verifies passcode, atomically increments used_count, records user_vault_unlocks if userID > 0,
+// and returns the DEK rawKeys for the passcode's scope.
+func (s *Service) Unlock(ctx context.Context, passcode, requestedCourse string, userID int64) (*UnlockResult, error) {
+	passcode = strings.TrimSpace(passcode)
+	if len(passcode) < 4 || len(passcode) > 64 {
+		return nil, ErrInvalidPasscode
+	}
+	codeHash := s.hashPasscode(passcode)
+	nowMs := time.Now().UnixMilli()
+
+	var pid int64
+	var scope string
+
+	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		var enabled, maxUses, usedCount int
+		var expiresAt sql.NullInt64
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, scope, enabled, max_uses, used_count, expires_at_ms
+			FROM vault_passcodes
+			WHERE code_hash = ?
+		`, codeHash).Scan(&pid, &scope, &enabled, &maxUses, &usedCount, &expiresAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrInvalidPasscode
+		}
+		if err != nil {
+			return err
+		}
+		if enabled == 0 {
+			return ErrInvalidPasscode
+		}
+		if expiresAt.Valid && expiresAt.Int64 <= nowMs {
+			return ErrInvalidPasscode
+		}
+		if maxUses > 0 && usedCount >= maxUses {
+			return ErrInvalidPasscode
+		}
+		if requestedCourse != "" && scope != "all" && scope != requestedCourse {
+			return ErrInvalidPasscode
+		}
+
+		res, err := tx.ExecContext(ctx, `
+			UPDATE vault_passcodes
+			SET used_count = used_count + 1, updated_at_ms = ?
+			WHERE id = ? AND enabled = 1 AND (max_uses = 0 OR used_count < max_uses)
+			  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
+		`, nowMs, pid, nowMs)
+		if err != nil {
+			return err
+		}
+		if aff, _ := res.RowsAffected(); aff == 0 {
+			return ErrInvalidPasscode
+		}
+
+		if userID > 0 {
+			courses := s.coursesForScope(scope)
+			for _, cid := range courses {
+				_, err := tx.ExecContext(ctx, `
+					INSERT INTO user_vault_unlocks (user_id, course_id, passcode_id, unlocked_at_ms)
+					VALUES (?, ?, ?, ?)
+					ON CONFLICT(user_id, course_id) DO UPDATE SET
+						passcode_id = excluded.passcode_id,
+						unlocked_at_ms = excluded.unlocked_at_ms
+				`, userID, cid, pid, nowMs)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	rawKeys := s.keysForScope(scope)
+	unlocked := make([]string, 0, len(rawKeys))
+	for cid := range rawKeys {
+		unlocked = append(unlocked, cid)
+	}
+	sort.Strings(unlocked)
+
+	return &UnlockResult{
+		Scope:           scope,
+		RawKeys:         rawKeys,
+		UnlockedCourses: unlocked,
+	}, nil
+}
+
+// Entitlements returns all DEKs previously unlocked by userID so new devices restore access automatically.
+func (s *Service) Entitlements(ctx context.Context, userID int64) (map[string]string, []string, error) {
+	rows, err := s.store.ReadDB.QueryContext(ctx, `
+		SELECT course_id FROM user_vault_unlocks WHERE user_id = ? ORDER BY course_id ASC
+	`, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rawKeys := make(map[string]string)
+	unlocked := make([]string, 0)
+	for rows.Next() {
+		var cid string
+		if err := rows.Scan(&cid); err != nil {
+			return nil, nil, err
+		}
+		if k, ok := s.keys[cid]; ok && k != "" {
+			rawKeys[cid] = k
+			unlocked = append(unlocked, cid)
+		}
+	}
+	return rawKeys, unlocked, rows.Err()
+}
+
+func (s *Service) coursesForScope(scope string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if scope == "all" {
+		out := make([]string, 0, len(s.keys))
+		for cid := range s.keys {
+			out = append(out, cid)
+		}
+		sort.Strings(out)
+		return out
+	}
+	if _, ok := s.keys[scope]; ok {
+		return []string{scope}
+	}
+	return []string{scope}
+}
+
+func (s *Service) keysForScope(scope string) map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string)
+	if scope == "all" {
+		for cid, k := range s.keys {
+			out[cid] = k
+		}
+		return out
+	}
+	if k, ok := s.keys[scope]; ok {
+		out[scope] = k
+	}
+	return out
+}
+
+// CreatePasscode creates a new dynamic vault passcode.
+func (s *Service) CreatePasscode(ctx context.Context, code, scope, label string, maxUses int, expiresAt *int64, createdBy *int64) (*PasscodeDTO, error) {
+	code = strings.TrimSpace(code)
+	if len(code) < 4 || len(code) > 64 {
+		return nil, ErrEmptyPasscode
+	}
+	scope = strings.TrimSpace(strings.ToLower(scope))
+	if scope == "" {
+		scope = "all"
+	}
+	if !validScopes[scope] {
+		return nil, ErrInvalidScope
+	}
+	if maxUses < 0 {
+		maxUses = 0
+	}
+	label = strings.TrimSpace(label)
+	if len([]rune(label)) > 120 {
+		label = string([]rune(label)[:120])
+	}
+
+	codeHash := s.hashPasscode(code)
+	masked := maskPasscode(code)
+	nowMs := time.Now().UnixMilli()
+
+	var expArg any
+	if expiresAt != nil && *expiresAt > 0 {
+		expArg = *expiresAt
+	}
+	var cbArg any
+	if createdBy != nil && *createdBy > 0 {
+		cbArg = *createdBy
+	}
+
+	var dto PasscodeDTO
+	err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO vault_passcodes (code_hash, code_masked, scope, label, enabled, max_uses, used_count, expires_at_ms, created_by, created_at_ms, updated_at_ms)
+			VALUES (?, ?, ?, ?, 1, ?, 0, ?, ?, ?, ?)
+		`, codeHash, masked, scope, label, maxUses, expArg, cbArg, nowMs, nowMs)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+				return ErrPasscodeDuplicate
+			}
+			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		dto = PasscodeDTO{
+			ID:          id,
+			CodePreview: masked,
+			Scope:       scope,
+			Label:       label,
+			Enabled:     true,
+			MaxUses:     maxUses,
+			UsedCount:   0,
+			ExpiresAt:   expiresAt,
+			CreatedBy:   createdBy,
+			CreatedAt:   nowMs,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &dto, nil
+}
+
+// ListPasscodes returns all passcodes ordered newest first.
+func (s *Service) ListPasscodes(ctx context.Context) ([]PasscodeDTO, error) {
+	rows, err := s.store.ReadDB.QueryContext(ctx, `
+		SELECT id, code_masked, scope, label, enabled, max_uses, used_count, expires_at_ms, created_by, created_at_ms
+		FROM vault_passcodes
+		ORDER BY id DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]PasscodeDTO, 0)
+	for rows.Next() {
+		var p PasscodeDTO
+		var enabledInt int
+		var expAt, createdBy sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.CodePreview, &p.Scope, &p.Label, &enabledInt, &p.MaxUses, &p.UsedCount, &expAt, &createdBy, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		p.Enabled = enabledInt != 0
+		if expAt.Valid {
+			v := expAt.Int64
+			p.ExpiresAt = &v
+		}
+		if createdBy.Valid {
+			v := createdBy.Int64
+			p.CreatedBy = &v
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// UpdatePasscode updates mutable metadata/enabled/limits of a passcode.
+func (s *Service) UpdatePasscode(ctx context.Context, id int64, enabled *bool, label *string, maxUses *int, expiresAt **int64) (*PasscodeDTO, error) {
+	var cur PasscodeDTO
+	var enabledInt int
+	var expAt, createdBy sql.NullInt64
+	err := s.store.ReadDB.QueryRowContext(ctx, `
+		SELECT id, code_masked, scope, label, enabled, max_uses, used_count, expires_at_ms, created_by, created_at_ms
+		FROM vault_passcodes WHERE id = ?
+	`, id).Scan(&cur.ID, &cur.CodePreview, &cur.Scope, &cur.Label, &enabledInt, &cur.MaxUses, &cur.UsedCount, &expAt, &createdBy, &cur.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrPasscodeNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	cur.Enabled = enabledInt != 0
+	if expAt.Valid {
+		v := expAt.Int64
+		cur.ExpiresAt = &v
+	}
+	if createdBy.Valid {
+		v := createdBy.Int64
+		cur.CreatedBy = &v
+	}
+
+	if enabled != nil {
+		cur.Enabled = *enabled
+	}
+	if label != nil {
+		cur.Label = strings.TrimSpace(*label)
+	}
+	if maxUses != nil && *maxUses >= 0 {
+		cur.MaxUses = *maxUses
+	}
+	if expiresAt != nil {
+		cur.ExpiresAt = *expiresAt
+	}
+
+	eInt := 0
+	if cur.Enabled {
+		eInt = 1
+	}
+	var expArg any
+	if cur.ExpiresAt != nil && *cur.ExpiresAt > 0 {
+		expArg = *cur.ExpiresAt
+	}
+	err = s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE vault_passcodes
+			SET enabled = ?, label = ?, max_uses = ?, expires_at_ms = ?, updated_at_ms = ?
+			WHERE id = ?
+		`, eInt, cur.Label, cur.MaxUses, expArg, time.Now().UnixMilli(), id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &cur, nil
+}
+
+// RevokePasscode disables a passcode immediately (used by CLI `sizheng vault revoke <id>`).
+func (s *Service) RevokePasscode(ctx context.Context, id int64) error {
+	f := false
+	_, err := s.UpdatePasscode(ctx, id, &f, nil, nil, nil)
+	return err
+}
+
+// DeletePasscode permanently removes a passcode row.
+func (s *Service) DeletePasscode(ctx context.Context, id int64) error {
+	res, err := s.store.WriteDB.ExecContext(ctx, `DELETE FROM vault_passcodes WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrPasscodeNotFound
+	}
+	return nil
+}

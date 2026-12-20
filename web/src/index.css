@@ -1,0 +1,391 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg-canvas: #ffffff;
+    --bg-surface: #fafafa;
+    --bg-muted: #f4f4f5;
+    --border-hairline: rgba(0, 0, 0, 0.13);
+    --text-primary: #09090b;
+    --text-secondary: #71717a;
+    --buugoo-sage: #5b7a4a;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-canvas: #09090b;
+    --bg-surface: #0a0a0a;
+    --bg-muted: #18181b;
+    --border-hairline: rgba(255, 255, 255, 0.14);
+    --text-primary: #fafafa;
+    --text-secondary: #a1a1aa;
+    --buugoo-sage: #7fa36b;
+  }
+
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  html,
+  body {
+    background-color: var(--bg-canvas) !important;
+    color: var(--text-primary);
+    overflow-x: clip;
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+      'Noto Sans SC', 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.bui-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+}
+
+.bui-hairline {
+  border-color: var(--border-hairline);
+}
+
+/* Reading Font Scale (Left Widescreen Dock: normal -> large -> xlarge) */
+html[data-font-scale='large'] article p,
+html[data-font-scale='large'] .bui-reading-option {
+  font-size: 1rem;
+  line-height: 1.75rem;
+}
+
+html[data-font-scale='large'] article h3 {
+  font-size: 1rem;
+  line-height: 1.65rem;
+}
+
+html[data-font-scale='large'] .bui-reading-stem {
+  font-size: 1.125rem;
+  line-height: 1.95rem;
+}
+
+html[data-font-scale='xlarge'] article p,
+html[data-font-scale='xlarge'] .bui-reading-option {
+  font-size: 1.125rem;
+  line-height: 1.95rem;
+}
+
+html[data-font-scale='xlarge'] article h3 {
+  font-size: 1.125rem;
+  line-height: 1.85rem;
+}
+
+html[data-font-scale='xlarge'] .bui-reading-stem {
+  font-size: 1.25rem;
+  line-height: 2.15rem;
+}
+
+/* Transitional utility classes kept monochrome for modules pending Phase 2 migration */
+.font-serif-cn {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans SC', 'Segoe UI', sans-serif;
+  letter-spacing: -0.015em;
+}
+
+.card-elevated {
+  border-color: rgb(228 228 231);
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.dark .card-elevated {
+  border-color: rgb(39 39 42);
+  background-color: #09090b;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+/* View Transitions API circular reveal for ThemeSwitch */
+html[data-theme-reveal]::view-transition-old(root),
+html[data-theme-reveal]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* BUI Staggered Entrance (matched to F:\Projects\bui home.css) */
+@keyframes bui-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+    filter: blur(2px);
+  }
+}
+
+@keyframes bui-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.bui-enter {
+  animation: bui-enter 300ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  animation-delay: calc(
+    var(--enter-index, 0) * var(--enter-stagger, 50ms) + var(--enter-delay, 0ms)
+  );
+  will-change: transform, opacity;
+}
+
+.bui-cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 132px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bui-enter {
+    animation: bui-fade 150ms ease-out backwards;
+  }
+}
+
+/* Core interaction keyframes (EASE_OUT: cubic-bezier(0.23, 1, 0.32, 1)) */
+@keyframes enter-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+    filter: blur(2px);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+}
+
+@keyframes question-slide-in {
+  from {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+}
+
+@keyframes gentle-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  45% {
+    transform: translate3d(4px, 0, 0);
+  }
+  70% {
+    transform: translate3d(-2px, 0, 0);
+  }
+  85% {
+    transform: translate3d(1px, 0, 0);
+  }
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0);
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(200%, 0, 0);
+  }
+}
+
+.animate-enter {
+  animation: enter-fade-up 300ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  will-change: transform, opacity;
+}
+
+.animate-page-in {
+  animation: page-in 260ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  will-change: transform, opacity;
+}
+
+.animate-question-in {
+  animation: question-slide-in 220ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  will-change: transform, opacity;
+}
+
+.animate-option-pop {
+  transition:
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.animate-shake {
+  animation: gentle-shake 280ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.animate-combo-pop {
+  animation: enter-fade-up 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.animate-float-up {
+  animation: float-up 700ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+.animate-cloze-pop {
+  transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.animate-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.animate-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.25), transparent);
+  animation: shimmer-sweep 2.2s ease-in-out infinite;
+}
+
+/* Buugoo Cuckoo Bird Art Animations (synced from D:\Project\buugoo\web\index.html) */
+@keyframes buugoo-bird-art-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes buugoo-bird-look {
+  0%,
+  30%,
+  100% {
+    transform: rotate(0deg);
+  }
+  38%,
+  52% {
+    transform: rotate(-4deg);
+  }
+  60%,
+  66% {
+    transform: rotate(1.5deg);
+  }
+  74% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes buugoo-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
+.buugoo-bird-art {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: buugoo-bird-art-in 480ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.buugoo-bird-body {
+  transform-origin: 44px 43px;
+  animation: buugoo-bird-look 4.2s ease-in-out 0.75s infinite;
+}
+
+.buugoo-bird-dots circle {
+  opacity: 0.18;
+  animation: buugoo-dot-pulse 1.5s ease-in-out 0.4s infinite;
+}
+
+.buugoo-bird-dots circle:nth-child(2) {
+  animation-delay: 0.58s;
+}
+
+.buugoo-bird-dots circle:nth-child(3) {
+  animation-delay: 0.76s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-enter,
+  .animate-page-in,
+  .animate-question-in,
+  .animate-shake,
+  .animate-combo-pop,
+  .animate-float-up,
+  .animate-shimmer::after,
+  .buugoo-bird-art,
+  .buugoo-bird-body,
+  .buugoo-bird-dots circle {
+    animation: none !important;
+  }
+  .buugoo-bird-dots circle {
+    opacity: 0.6;
+  }
+}
+
+/* Monochrome thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.45);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.22);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.42);
+}

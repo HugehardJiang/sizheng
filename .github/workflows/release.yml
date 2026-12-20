@@ -1,0 +1,143 @@
+name: Release Linux Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag version (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Verify & Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            REL_VERSION="${{ inputs.version }}"
+          else
+            REL_VERSION="${GITHUB_REF_NAME}"
+          fi
+          case "$REL_VERSION" in
+            v*) ;;
+            *) REL_VERSION="v${REL_VERSION}" ;;
+          esac
+          echo "version=${REL_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Verify repository hygiene (no private DEKs)
+        run: |
+          if [ -f data/built/vault_deks.json ]; then
+            echo "ERROR: data/built/vault_deks.json must NEVER be shipped in public releases!" >&2
+            exit 1
+          fi
+          test -f data/built/manifest.json
+          test -f data/built/telemetry_catalog.json
+          bash -n deploy/install.sh
+
+      - name: Run Go vet & race tests
+        run: |
+          go vet ./...
+          go test -race -count=1 ./cmd/... ./internal/...
+
+      - name: Run Web lint, tests & production build
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Cross-compile and package Linux amd64 & arm64 archives
+        env:
+          REL_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf release-artifacts
+          mkdir -p release-artifacts
+
+          for ARCH in amd64 arm64; do
+            STAGE_DIR="$(mktemp -d)"
+            echo "Building sizheng linux/${ARCH} (${REL_VERSION})..."
+            CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" go build \
+              -trimpath \
+              -ldflags="-s -w -X sizheng/internal/cli.Version=${REL_VERSION}" \
+              -o "${STAGE_DIR}/sizheng" \
+              ./cmd/sizheng
+            chmod 755 "${STAGE_DIR}/sizheng"
+
+            printf '%s\n' "${REL_VERSION}" > "${STAGE_DIR}/VERSION"
+
+            mkdir -p "${STAGE_DIR}/built" "${STAGE_DIR}/web" "${STAGE_DIR}/deploy"
+            cp -a data/built/. "${STAGE_DIR}/built/"
+            rm -f "${STAGE_DIR}/built/vault_deks.json"
+            cp -a web/dist/. "${STAGE_DIR}/web/"
+            cp -f deploy/install.sh "${STAGE_DIR}/deploy/install.sh"
+            chmod 755 "${STAGE_DIR}/deploy/install.sh"
+
+            ARCHIVE="sizheng-linux-${ARCH}-${REL_VERSION}.tar.gz"
+            tar -czf "release-artifacts/${ARCHIVE}" -C "${STAGE_DIR}" .
+            rm -rf "${STAGE_DIR}"
+          done
+
+          (
+            cd release-artifacts
+            sha256sum sizheng-linux-*.tar.gz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.version }}
+          name: "布谷思政通 (sizheng) ${{ steps.ver.outputs.version }}"
+          generate_release_notes: true
+          body: |
+            ## 🚀 Linux 一键安装 / 平滑升级
+
+            **直连安装：**
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash
+            ```
+
+            **国内加速镜像安装：**
+            ```bash
+            curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/HugehardJiang/sizheng/main/deploy/install.sh | sudo bash -s -- --mirror https://gh-proxy.com/
+            ```
+
+            **已有安装一键升级（自动 SQLite 热备份，失败自动回滚）：**
+            ```bash
+            sudo sizheng update
+            ```
+
+            **导入私有冲刺资料 DEK 密钥（可选）：**
+            ```bash
+            sudo sizheng vault import-deks /path/to/vault_deks.json
+            ```
+          files: |
+            release-artifacts/sizheng-linux-amd64-${{ steps.ver.outputs.version }}.tar.gz
+            release-artifacts/sizheng-linux-arm64-${{ steps.ver.outputs.version }}.tar.gz
+            release-artifacts/SHA256SUMS.txt

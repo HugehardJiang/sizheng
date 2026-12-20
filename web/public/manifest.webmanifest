@@ -1,0 +1,24 @@
+{
+  "name": "布谷思政通 — 马原 · 习概统一机考备考系统",
+  "short_name": "布谷思政通",
+  "description": "马克思主义基本原理与习近平新时代中国特色社会主义思想概论统一备考系统 · 知识点精背 + 30 分钟全真机考 + 艾宾浩斯错题本 + 云同步",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

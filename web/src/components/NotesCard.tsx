@@ -1,0 +1,366 @@
+import { ArrowRight, BookOpen, Check, Eye, EyeOff, Lightbulb } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FOCUS_RING, prefersReducedMotion } from '../lib/motion';
+import { cn } from '../lib/utils';
+import type { SectionMeta, SectionNote } from '../types';
+import { parseClozeSegments } from '../utils/notesLoader';
+import { playSoftClick } from '../utils/sound';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  EmptyState,
+  InlineAlert,
+  Spoiler,
+} from './bui';
+
+interface NotesCardProps {
+  chapterTitle?: string;
+  section: SectionMeta;
+  note: SectionNote | undefined;
+  totalQuestions: number;
+  masteredPoints: Record<string, boolean>;
+  soundEnabled: boolean;
+  highlightPointId?: string | null;
+  onToggleMasteredPoint: (pointId: string) => void;
+  onStartPractice: () => void;
+  onClozeModeChange?: (enabled: boolean) => void;
+  onClozeRevealed?: () => void;
+}
+
+const CN_NUMERALS = [
+  '零',
+  '一',
+  '二',
+  '三',
+  '四',
+  '五',
+  '六',
+  '七',
+  '八',
+  '九',
+  '十',
+  '十一',
+  '十二',
+  '十三',
+  '十四',
+  '十五',
+  '十六',
+  '十七',
+  '十八',
+  '十九',
+  '二十',
+];
+
+export const NotesCard: React.FC<NotesCardProps> = React.memo(
+  ({
+    chapterTitle,
+    section,
+    note,
+    totalQuestions,
+    masteredPoints,
+    soundEnabled,
+    highlightPointId,
+    onToggleMasteredPoint,
+    onStartPractice,
+    onClozeModeChange,
+    onClozeRevealed,
+  }) => {
+    const [clozeMode, setClozeMode] = useState(false);
+    const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
+
+    useEffect(() => {
+      if (!highlightPointId) return;
+      const el = document.getElementById(`note-point-${highlightPointId}`);
+      if (el) {
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+          block: 'center',
+        });
+      }
+    }, [highlightPointId]);
+
+    const { parsedPoints, clozeKeys, totalClozes } = useMemo(() => {
+      if (!note) return { parsedPoints: [], clozeKeys: [] as string[], totalClozes: 0 };
+      const keys: string[] = [];
+      const parsed = note.points.map((pt) => {
+        const segments = parseClozeSegments(pt.id, pt.content);
+        for (const seg of segments) {
+          if (seg.type === 'cloze') keys.push(seg.key);
+        }
+        return { point: pt, segments };
+      });
+      return { parsedPoints: parsed, clozeKeys: keys, totalClozes: keys.length };
+    }, [note]);
+
+    const revealedCount = useMemo(() => {
+      let revealed = 0;
+      for (const key of clozeKeys) {
+        if (revealedKeys[key]) revealed += 1;
+      }
+      return revealed;
+    }, [clozeKeys, revealedKeys]);
+
+    const pointsCount = note?.points.length ?? 0;
+    const masteredCount = useMemo(
+      () => (note?.points ?? []).filter((pt) => masteredPoints[pt.id]).length,
+      [note, masteredPoints],
+    );
+    const allMastered = pointsCount > 0 && masteredCount === pointsCount;
+    const masteryPct = pointsCount > 0 ? Math.round((masteredCount / pointsCount) * 100) : 0;
+
+    const handleSpoilerReveal = (key: string, revealed: boolean) => {
+      if (!revealed) return;
+      playSoftClick(soundEnabled);
+      setRevealedKeys((prev) => ({ ...prev, [key]: true }));
+      onClozeRevealed?.();
+    };
+
+    const revealAll = () => {
+      if (clozeKeys.length === 0) return;
+      playSoftClick(soundEnabled);
+      const all: Record<string, boolean> = {};
+      for (const key of clozeKeys) {
+        all[key] = true;
+      }
+      setRevealedKeys(all);
+    };
+
+    const hideAll = () => {
+      playSoftClick(soundEnabled);
+      setRevealedKeys({});
+    };
+
+    const sectionLabel = chapterTitle
+      ? `${chapterTitle} · 第${CN_NUMERALS[section.index] || section.index}节`
+      : `第${CN_NUMERALS[section.index] || section.index}节`;
+
+    return (
+      <Card radius="2xl" surface="default" className="bui-enter overflow-hidden">
+        <CardHeader className="gap-4 pb-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+            <div className="min-w-0 sm:min-w-[240px] sm:flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" size="sm">
+                  {sectionLabel}
+                </Badge>
+                {pointsCount > 0 && (
+                  <Badge variant={allMastered ? 'success' : 'subtle'} size="sm">
+                    已掌握 {masteredCount}/{pointsCount}
+                  </Badge>
+                )}
+              </div>
+
+              <h2 className="mt-2.5 text-xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+                {note?.title || section.title}
+              </h2>
+
+              {note?.overview && (
+                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {note.overview}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                data-tour="cloze-toggle"
+                variant={clozeMode ? 'secondary' : 'outline'}
+                size="sm"
+                aria-pressed={clozeMode}
+                onClick={() => {
+                  playSoftClick(soundEnabled);
+                  const next = !clozeMode;
+                  setClozeMode(next);
+                  setRevealedKeys({});
+                  onClozeModeChange?.(next);
+                }}
+                className={cn(
+                  'gap-1.5',
+                  clozeMode &&
+                    'border border-zinc-900 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200',
+                )}
+              >
+                {clozeMode ? (
+                  <EyeOff aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <Eye aria-hidden="true" className="size-3.5" />
+                )}
+                <span>{clozeMode ? '挖空自测：开' : '挖空自测'}</span>
+              </Button>
+
+              {totalQuestions > 0 && (
+                <Button
+                  data-tour="start-practice"
+                  variant="default"
+                  size="sm"
+                  onClick={onStartPractice}
+                  className="gap-1.5"
+                >
+                  <span>开始本节刷题 ({totalQuestions})</span>
+                  <ArrowRight aria-hidden="true" className="size-3.5" />
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Point Mastery Progress Hairline */}
+          {pointsCount > 0 && (
+            <div className="flex items-center gap-3 pt-1">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-900">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                    allMastered
+                      ? 'bg-emerald-500 dark:bg-emerald-400'
+                      : 'bg-zinc-900 dark:bg-zinc-100',
+                  )}
+                  style={{ width: `${masteryPct}%` }}
+                />
+              </div>
+              <span className="shrink-0 text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
+                {masteryPct}%
+              </span>
+            </div>
+          )}
+        </CardHeader>
+
+        <div className="border-t border-zinc-200 dark:border-zinc-800" />
+
+        <CardContent className="space-y-3 pt-4 sm:space-y-4 sm:pt-6">
+          {/* Cloze Quick Controls */}
+          {clozeMode && note && note.points.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs sm:px-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+              <span className="text-zinc-600 dark:text-zinc-400">
+                点击遮罩粒子揭晓关键词（已展开{' '}
+                <span className="font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
+                  {revealedCount}/{totalClozes}
+                </span>{' '}
+                处）
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button variant="ghost" size="xs" onClick={revealAll}>
+                  全部展开
+                </Button>
+                <Button variant="ghost" size="xs" onClick={hideAll}>
+                  全部隐藏
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Editorial Points */}
+          {parsedPoints.length > 0 ? (
+            <div className="space-y-3">
+              {parsedPoints.map(({ point: pt, segments }, idx) => {
+                const isMastered = Boolean(masteredPoints[pt.id]);
+                const isHighlighted = highlightPointId === pt.id;
+                const cnNum = CN_NUMERALS[idx + 1] || String(idx + 1);
+
+                return (
+                  <article
+                    key={pt.id}
+                    id={`note-point-${pt.id}`}
+                    className={cn(
+                      'rounded-xl border px-3 py-3 transition-[background-color,border-color,box-shadow] duration-300 sm:px-4 sm:py-3.5',
+                      isMastered
+                        ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900/60 dark:bg-emerald-950/20'
+                        : 'border-zinc-200 bg-zinc-50/50 dark:border-zinc-800 dark:bg-zinc-900/40',
+                      isHighlighted &&
+                        'ring-2 ring-zinc-900 ring-offset-2 ring-offset-white dark:ring-zinc-100 dark:ring-offset-zinc-950',
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="text-sm font-semibold leading-6 text-zinc-950 dark:text-zinc-50">
+                        <span className="mr-1.5 tabular-nums text-zinc-400 dark:text-zinc-500">
+                          {cnNum}、
+                        </span>
+                        {pt.heading}
+                      </h3>
+                      <button
+                        type="button"
+                        aria-pressed={isMastered}
+                        onClick={() => {
+                          playSoftClick(soundEnabled);
+                          onToggleMasteredPoint(pt.id);
+                        }}
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-150',
+                          isMastered
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400'
+                            : 'border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:text-zinc-100',
+                          FOCUS_RING,
+                        )}
+                      >
+                        <Check aria-hidden="true" className="size-3" />
+                        <span>{isMastered ? '已掌握' : '记住了'}</span>
+                      </button>
+                    </div>
+
+                    <p className="mt-2 text-sm leading-7 text-zinc-700 dark:text-zinc-300">
+                      {segments.map((seg) => {
+                        if (seg.type === 'text') {
+                          return <React.Fragment key={seg.key}>{seg.value}</React.Fragment>;
+                        }
+                        if (clozeMode) {
+                          return (
+                            <Spoiler
+                              key={seg.key}
+                              data-tour={seg.key === clozeKeys[0] ? 'first-cloze' : undefined}
+                              revealed={Boolean(revealedKeys[seg.key])}
+                              onRevealedChange={(rev) => handleSpoilerReveal(seg.key, rev)}
+                              label="隐藏考点关键词，点击或按回车显示"
+                              className="mx-0.5"
+                            >
+                              {seg.value}
+                            </Spoiler>
+                          );
+                        }
+                        return (
+                          <span
+                            key={seg.key}
+                            className="mx-0.5 inline rounded-[4px] bg-zinc-100 px-1 py-0.5 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50"
+                          >
+                            {seg.value}
+                          </span>
+                        );
+                      })}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              icon={BookOpen}
+              title="本节暂无背诵要点"
+              description="可在右上角「备份与设置」中导入自定义 Markdown 笔记。"
+              className="border-dashed py-8"
+            />
+          )}
+
+          {/* Mnemonics annotation */}
+          {note?.mnemonics && note.mnemonics.length > 0 && (
+            <InlineAlert
+              tone="info"
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  <Lightbulb aria-hidden="true" className="size-3.5" />
+                  <span>易混速记</span>
+                </span>
+              }
+            >
+              <div className="mt-1 space-y-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                {note.mnemonics.map((m, i) => (
+                  <p key={i}>{m}</p>
+                ))}
+              </div>
+            </InlineAlert>
+          )}
+        </CardContent>
+      </Card>
+    );
+  },
+);

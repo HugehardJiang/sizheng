@@ -1,0 +1,33 @@
+# Compiled binaries & release artifacts
+bin/
+release-artifacts/
+*.exe
+*.test
+*.out
+
+# Local SQLite databases, WAL/SHM, runtime sockets, logs
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/admin.sock*
+data/backups/
+*.log
+
+# Private server-only Vault DEK secrets (NEVER commit to git!)
+data/built/vault_deks.json
+**/vault_deks.json
+
+# Local environment secrets
+*.env
+!*.env.example
+
+# Frontend dependencies & build outputs
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

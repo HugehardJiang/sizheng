@@ -1,0 +1,23 @@
+# Caddy reverse proxy example for Buugoo SiZheng (sizheng)
+# Automatic HTTPS + HTTP/2 + HTTP/3 + real client IP forwarding.
+#
+# Replace sz.buugoo.com with your actual domain and reload Caddy:
+#   sudo caddy reload --config /etc/caddy/Caddyfile
+
+sz.buugoo.com {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:17890 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}

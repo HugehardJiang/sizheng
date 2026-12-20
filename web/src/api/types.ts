@@ -1,0 +1,369 @@
+import type { CoursePrefs, MockExamRecord, SectionNote } from '../types';
+
+export type UserRole = 'user' | 'admin';
+
+export interface UserDTO {
+  id: number;
+  username: string;
+  displayName: string;
+  email?: string;
+  role: UserRole;
+  trustLevel: number;
+  syncSeq: number;
+  banned: boolean;
+  createdAt: number;
+}
+
+export interface SessionDTO {
+  id: string;
+  userAgent: string;
+  ipPrefix: string;
+  current: boolean;
+  expiresAt: number;
+  lastSeenAt: number;
+}
+
+export interface AuthUserResponse {
+  ok: true;
+  user: UserDTO;
+}
+
+export interface AuthMeResponse {
+  ok: true;
+  authenticated: boolean;
+  user: UserDTO | null;
+}
+
+export interface AuthSessionsResponse {
+  ok: true;
+  sessions: SessionDTO[];
+}
+
+export interface OkResponse {
+  ok: true;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Sync & Legacy Migration                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface SyncRecordDelta {
+  courseId: string;
+  questionId: string;
+  attempts: number;
+  correctCount: number;
+  wrongCount: number;
+  consecutiveCorrect: number;
+  inWrongBook: boolean;
+  bookmarked: boolean;
+  ebbinghausStage: number;
+  nextReviewAt: number | null;
+  lastAttemptAt: number;
+  lastCorrectAt?: number | null;
+  lastWrongAt: number | null;
+  bookmarkUpdatedAt?: number;
+  lastResult: 'correct' | 'wrong';
+  lastDurationSec?: number;
+}
+
+export interface SyncExamDelta {
+  examId: string;
+  courseId: string;
+  score: number;
+  createdAt: number;
+  payload: MockExamRecord;
+}
+
+export interface SyncNoteDelta {
+  courseId: string;
+  sectionId: string;
+  note: SectionNote | null;
+  deleted?: boolean;
+  updatedAt: number;
+}
+
+export interface SyncPrefDelta {
+  courseId: string;
+  prefs: CoursePrefs;
+  updatedAt: number;
+}
+
+export interface SyncDeltasBundle {
+  records?: SyncRecordDelta[];
+  exams?: SyncExamDelta[];
+  notes?: SyncNoteDelta[];
+  prefs?: SyncPrefDelta[];
+}
+
+export interface SyncDeltaRequest {
+  lastSyncSeq: number;
+  records?: SyncRecordDelta[];
+  exams?: SyncExamDelta[];
+  notes?: SyncNoteDelta[];
+  prefs?: SyncPrefDelta[];
+}
+
+export interface SyncDeltaResponse {
+  ok: true;
+  ackSeq: number;
+  serverTimeMs: number;
+  deltas: SyncDeltasBundle;
+}
+
+export type LegacySource = 'mayuan' | 'xigai';
+
+export interface LegacyMigrateNormalized {
+  examDate?: string;
+  records: SyncRecordDelta[];
+  exams: SyncExamDelta[];
+  notes: SyncNoteDelta[];
+}
+
+export interface LegacyMigrateResponse {
+  ok: true;
+  source: LegacySource;
+  summary: {
+    recordCount: number;
+    examCount: number;
+    noteCount: number;
+  };
+  mergedToCloud: boolean;
+  ackSeq?: number;
+  normalized: LegacyMigrateNormalized;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Vault                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type VaultScope = 'all' | 'mayuan' | 'xigai';
+
+export interface VaultUnlockResponse {
+  ok: true;
+  scope: VaultScope;
+  rawKeys: Record<string, string>;
+  unlockedCourses: string[];
+}
+
+export interface VaultEntitlementsResponse {
+  ok: true;
+  rawKeys: Record<string, string>;
+  unlockedCourses: string[];
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Question Comments                                                         */
+/* -------------------------------------------------------------------------- */
+
+export type CommentTag = 'mnemonic' | 'distinction' | 'source' | 'trap';
+export type CommentStatus = 'approved' | 'pending' | 'rejected' | 'deleted';
+
+export interface CommentDTO {
+  id: number;
+  courseId: string;
+  questionId: string;
+  userId: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  parentId: number | null;
+  tag: CommentTag;
+  content: string;
+  status: CommentStatus;
+  likeCount: number;
+  likedByMe: boolean;
+  isMine: boolean;
+  createdAt: number;
+}
+
+export interface CommentCountsResponse {
+  ok: true;
+  courseId: string;
+  counts: Record<string, number>;
+}
+
+export interface QuestionCommentsResponse {
+  ok: true;
+  questionId: string;
+  total: number;
+  comments: CommentDTO[];
+}
+
+export interface CreateCommentRequest {
+  courseId?: string;
+  parentId?: number | null;
+  tag: CommentTag;
+  content: string;
+}
+
+export interface CreateCommentResponse {
+  ok: true;
+  comment: CommentDTO;
+  shadowPending: boolean;
+}
+
+export interface ToggleLikeResponse {
+  ok: true;
+  liked: boolean;
+  likeCount: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Errata & Hot Patches                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type ErrataCategory =
+  | 'wrong_answer'
+  | 'typo'
+  | 'bad_explanation'
+  | 'outdated'
+  | 'wrong_section';
+
+export type ErrataStatus = 'open' | 'resolved_patched' | 'rejected' | 'duplicate';
+
+export interface ErrataReportDTO {
+  id: number;
+  courseId: string;
+  questionId: string;
+  userId: number;
+  username?: string;
+  displayName?: string;
+  category: ErrataCategory;
+  suggestedAnswer?: string;
+  detail: string;
+  status: ErrataStatus;
+  adminReply?: string;
+  createdAt: number;
+  resolvedAt?: number | null;
+}
+
+export interface QuestionPatchOption {
+  key: string;
+  text: string;
+}
+
+export interface QuestionPatchFields {
+  stem?: string;
+  options?: QuestionPatchOption[];
+  answer?: string[];
+  answerStr?: string;
+  explanation?: string;
+  answerNote?: string;
+  sectionId?: string;
+  hidden?: boolean;
+}
+
+export interface CoursePatchEntry {
+  patchVersion: number;
+  updatedAt: number;
+  fields: QuestionPatchFields;
+}
+
+export interface DisputedQuestionEntry {
+  reportCount: number;
+  topCategory: ErrataCategory;
+}
+
+export interface CoursePatchesResponse {
+  ok: true;
+  courseId: string;
+  version: number;
+  generatedAt: number;
+  patches: Record<string, CoursePatchEntry>;
+  disputed: Record<string, DisputedQuestionEntry>;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Admin Workbench                                                           */
+/* -------------------------------------------------------------------------- */
+
+export type AdminAuditMode = 'auto_trust' | 'strict';
+export type CommentModerationAction = 'approve' | 'reject' | 'delete';
+
+export interface AdminCommentsResponse {
+  ok: true;
+  total: number;
+  auditMode: AdminAuditMode;
+  comments: CommentDTO[];
+}
+
+export interface AdminReportGroupDTO {
+  courseId: string;
+  questionId: string;
+  openCount: number;
+  totalCount: number;
+  latestAt: number;
+  consensusAnswer?: string;
+  reports: ErrataReportDTO[];
+  activePatch?: QuestionPatchFields | null;
+}
+
+export interface AdminReportsResponse {
+  ok: true;
+  groups: AdminReportGroupDTO[];
+}
+
+export interface AdminPatchItemDTO {
+  patchVersion: number;
+  courseId: string;
+  questionId: string;
+  fields: QuestionPatchFields;
+  approvedBy?: number;
+  sourceReportId?: number | null;
+  updatedAt: number;
+}
+
+export interface AdminPatchesResponse {
+  ok: true;
+  patches: AdminPatchItemDTO[];
+}
+
+export interface AdminVaultPasscodeDTO {
+  id: number;
+  codeMasked?: string;
+  codePreview?: string;
+  scope: VaultScope;
+  label: string;
+  enabled: boolean;
+  maxUses: number;
+  usedCount: number;
+  expiresAt?: number | null;
+  createdAt: number;
+}
+
+export interface AdminVaultPasscodesResponse {
+  ok: true;
+  passcodes: AdminVaultPasscodeDTO[];
+}
+
+export interface AdminSiteSettingsDTO {
+  auditMode: AdminAuditMode;
+  legacyMayuanUrl: string;
+  legacyXigaiUrl: string;
+}
+
+export interface AdminSiteSettingsResponse {
+  ok: true;
+  settings?: AdminSiteSettingsDTO;
+  auditMode?: AdminAuditMode;
+  legacyMayuanUrl?: string;
+  legacyXigaiUrl?: string;
+}
+
+export interface AdminUserDTO {
+  id: number;
+  username: string;
+  displayName: string;
+  email?: string;
+  role: UserRole;
+  trustLevel: number;
+  syncSeq: number;
+  banned: boolean;
+  createdAt: number;
+}
+
+export interface AdminUsersResponse {
+  ok: true;
+  total?: number;
+  users: AdminUserDTO[];
+}
