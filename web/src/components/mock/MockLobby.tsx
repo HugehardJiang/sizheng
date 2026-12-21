@@ -1,9 +1,13 @@
-import { Check, EyeOff, Play } from 'lucide-react';
-import React from 'react';
+import { Check, ChevronDown, ChevronUp, EyeOff, Play } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 import { enterStyle } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 import type { ChapterMeta, MockExamRecord } from '../../types';
-import type { MockExamSource, MockPriorityPoolSummary } from '../../utils/examGenerator';
+import {
+  type MockExamSource,
+  type MockPriorityPoolSummary,
+  resolveExcludedSectionSet,
+} from '../../utils/examGenerator';
 import {
   Badge,
   Button,
@@ -23,6 +27,7 @@ interface MockLobbyProps {
   sourceOptions: MockSourceOption[];
   chapters: ChapterMeta[];
   excludedChapterIds: readonly string[];
+  excludedSectionIds?: readonly string[];
   targetSingle: number;
   targetMultiple: number;
   effectiveSingle: number;
@@ -36,6 +41,7 @@ interface MockLobbyProps {
   onChangeSource: (src: MockExamSource) => void;
   onTogglePriorityMode: (enabled: boolean) => void;
   onToggleExcludeChapter?: (chapterId: string) => void;
+  onToggleExcludeSection?: (sectionId: string) => void;
   onResetExcludedChapters?: () => void;
   onStartExam: () => void;
   onOpenHistory: (rec: MockExamRecord) => void;
@@ -46,6 +52,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   sourceOptions,
   chapters,
   excludedChapterIds,
+  excludedSectionIds,
   targetSingle,
   targetMultiple,
   effectiveSingle,
@@ -59,12 +66,17 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   onChangeSource,
   onTogglePriorityMode,
   onToggleExcludeChapter,
+  onToggleExcludeSection,
   onResetExcludedChapters,
   onStartExam,
   onOpenHistory,
 }) => {
-  const excludedSet = new Set(excludedChapterIds);
-  const excludedCount = chapters.filter((ch) => excludedSet.has(ch.id)).length;
+  const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
+  const excludedSectionSet = useMemo(
+    () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
+    [chapters, excludedChapterIds, excludedSectionIds],
+  );
+  const excludedSectionCount = excludedSectionSet.size;
   const hasNoQuestions = effectiveSingle + effectiveMultiple === 0;
   const isReducedPaper =
     !hasNoQuestions && (effectiveSingle < targetSingle || effectiveMultiple < targetMultiple);
@@ -160,59 +172,152 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           </p>
         </div>
 
-        {/* Exam Chapter Scope Selector */}
-        {onToggleExcludeChapter && chapters.length > 0 && (
+        {/* Exam Chapter & Section Scope Selector */}
+        {(onToggleExcludeChapter || onToggleExcludeSection) && chapters.length > 0 && (
           <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
                   考试范围
                 </span>
-                <Badge variant={excludedCount > 0 ? 'warning' : 'subtle'} size="sm">
-                  {excludedCount > 0 ? `已屏蔽 ${excludedCount} 章` : `全部 ${chapters.length} 章`}
+                <Badge variant={excludedSectionCount > 0 ? 'warning' : 'subtle'} size="sm">
+                  {excludedSectionCount > 0
+                    ? `已屏蔽 ${excludedSectionCount} 节`
+                    : `全部 ${chapters.length} 章`}
                 </Badge>
               </div>
-              {excludedCount > 0 && onResetExcludedChapters && (
-                <button
-                  type="button"
-                  onClick={onResetExcludedChapters}
-                  className="cursor-pointer text-[11px] font-medium text-zinc-600 underline-offset-2 hover:text-zinc-950 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
-                >
-                  恢复全选
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {onToggleExcludeSection && (
+                  <button
+                    type="button"
+                    aria-expanded={sectionPickerOpen}
+                    onClick={() => setSectionPickerOpen((v) => !v)}
+                    className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  >
+                    <span>按节细选</span>
+                    {sectionPickerOpen ? (
+                      <ChevronUp aria-hidden="true" className="size-3.5" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" className="size-3.5" />
+                    )}
+                  </button>
+                )}
+                {excludedSectionCount > 0 && onResetExcludedChapters && (
+                  <button
+                    type="button"
+                    onClick={onResetExcludedChapters}
+                    className="cursor-pointer text-[11px] font-medium text-zinc-600 underline-offset-2 hover:text-zinc-950 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
+                  >
+                    恢复全选
+                  </button>
+                )}
+              </div>
             </div>
             <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-              点击可屏蔽不考章节，屏蔽后组卷、智能快刷与错题角标将自动跳过。
+              点击整章快速切换，或展开「按节细选」精确屏蔽不考小节。
             </p>
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {chapters.map((ch) => {
-                const isExcluded = excludedSet.has(ch.id);
+                const excludedInCh = ch.sections.filter((s) =>
+                  excludedSectionSet.has(s.id),
+                ).length;
+                const includedInCh = ch.sections.length - excludedInCh;
+                const isFull = ch.sections.length > 0 && excludedInCh === ch.sections.length;
+                const isPartial = excludedInCh > 0 && excludedInCh < ch.sections.length;
                 const label = ch.index === 0 ? '导论' : ch.title;
                 return (
                   <button
                     key={ch.id}
                     type="button"
-                    aria-pressed={!isExcluded}
+                    aria-pressed={!isFull}
                     title={ch.subtitle ? `${ch.title} ${ch.subtitle}` : ch.title}
-                    onClick={() => onToggleExcludeChapter(ch.id)}
+                    onClick={() => onToggleExcludeChapter?.(ch.id)}
                     className={cn(
                       'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors',
-                      isExcluded
+                      isFull
                         ? 'border-zinc-200 bg-white/50 text-zinc-400 line-through hover:border-zinc-300 hover:text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/40 dark:text-zinc-500 dark:hover:text-zinc-300'
-                        : 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200',
+                        : isPartial
+                          ? 'border-amber-400/90 bg-amber-50 text-amber-800 hover:bg-amber-100/80 dark:border-amber-500/50 dark:bg-amber-500/15 dark:text-amber-200'
+                          : 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200',
                     )}
                   >
-                    {isExcluded ? (
+                    {isFull ? (
                       <EyeOff aria-hidden="true" className="size-3 shrink-0" />
+                    ) : isPartial ? (
+                      <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
                     ) : (
                       <Check aria-hidden="true" className="size-3 shrink-0" />
                     )}
                     <span>{label}</span>
+                    {isPartial && (
+                      <span className="text-[10px] opacity-80 tabular-nums">
+                        {includedInCh}/{ch.sections.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
+
+            {sectionPickerOpen && onToggleExcludeSection && (
+              <div className="mt-3 max-h-60 space-y-2.5 overflow-y-auto border-t border-zinc-200/80 pt-3 pr-1 dark:border-zinc-800">
+                {chapters.map((ch) => {
+                  const excludedInCh = ch.sections.filter((s) =>
+                    excludedSectionSet.has(s.id),
+                  ).length;
+                  const isFull = ch.sections.length > 0 && excludedInCh === ch.sections.length;
+                  const chLabel = ch.index === 0 ? '导论' : ch.title;
+                  return (
+                    <div key={ch.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate font-semibold text-zinc-700 dark:text-zinc-300">
+                          {chLabel}
+                          {ch.index > 0 && ch.subtitle ? ` ${ch.subtitle}` : ''}
+                        </span>
+                        {onToggleExcludeChapter && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleExcludeChapter(ch.id)}
+                            className="shrink-0 cursor-pointer text-[10px] text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                          >
+                            {isFull ? '恢复本章' : '屏蔽本章'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ch.sections.map((sec) => {
+                          const isSecExcluded = excludedSectionSet.has(sec.id);
+                          return (
+                            <button
+                              key={sec.id}
+                              type="button"
+                              aria-pressed={!isSecExcluded}
+                              onClick={() => onToggleExcludeSection(sec.id)}
+                              className={cn(
+                                'inline-flex max-w-full cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-left text-[11px] transition-colors',
+                                isSecExcluded
+                                  ? 'border-zinc-200 bg-white/50 text-zinc-400 line-through hover:border-zinc-300 hover:text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/40 dark:text-zinc-500'
+                                  : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-500',
+                              )}
+                            >
+                              {isSecExcluded ? (
+                                <EyeOff aria-hidden="true" className="size-3 shrink-0" />
+                              ) : (
+                                <Check
+                                  aria-hidden="true"
+                                  className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                />
+                              )}
+                              <span className="truncate">{sec.title}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -221,9 +326,9 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
             tone="danger"
             className="mx-auto mt-3 max-w-lg text-left"
             title="当前考试范围内暂无可用题目"
-            description="请至少保留一个包含单选或多选题的章节，或恢复全部章节后再开始模考。"
+            description="请至少保留一个包含单选或多选题的小节，或恢复全部章节后再开始模考。"
             action={
-              onResetExcludedChapters && excludedCount > 0 ? (
+              onResetExcludedChapters && excludedSectionCount > 0 ? (
                 <Button variant="outline" size="xs" onClick={onResetExcludedChapters}>
                   恢复全部章节
                 </Button>

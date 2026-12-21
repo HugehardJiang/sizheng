@@ -221,6 +221,9 @@ export function getCoursePrefs(courseId: CourseId): CoursePrefs {
     excludedChapterIds: Array.isArray(existing?.excludedChapterIds)
       ? existing.excludedChapterIds
       : [],
+    excludedSectionIds: Array.isArray(existing?.excludedSectionIds)
+      ? existing.excludedSectionIds
+      : [],
     updatedAtMs: existing?.updatedAtMs,
   };
 }

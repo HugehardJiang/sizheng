@@ -28,6 +28,7 @@ import {
   gradeMultipleChoice,
   inspectMockPriorityPool,
   isSingleCorrect,
+  resolveExcludedSectionSet,
 } from '../utils/examGenerator';
 import { playMilestoneSound, playSoftClick } from '../utils/sound';
 import { loadMockPriorityMode, saveMockPriorityMode } from '../utils/storage';
@@ -61,7 +62,9 @@ interface MockExamModuleProps {
   onFinishExam: (record: MockExamRecord) => void;
   onTelemetryAnswers?: (items: TelemetryAnswerMeta[]) => void;
   excludedChapterIds?: readonly string[];
+  excludedSectionIds?: readonly string[];
   onToggleExcludeChapter?: (chapterId: string) => void;
+  onToggleExcludeSection?: (sectionId: string) => void;
   onResetExcludedChapters?: () => void;
 }
 
@@ -82,12 +85,18 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     onFinishExam,
     onTelemetryAnswers,
     excludedChapterIds,
+    excludedSectionIds,
     onToggleExcludeChapter,
+    onToggleExcludeSection,
     onResetExcludedChapters,
   }) => {
-    const excludedChapterSet = useMemo(
-      () => new Set(excludedChapterIds ?? []),
-      [excludedChapterIds],
+    const excludedSectionSet = useMemo(
+      () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
+      [chapters, excludedChapterIds, excludedSectionIds],
+    );
+    const effectiveExcludedSectionIds = useMemo(
+      () => Array.from(excludedSectionSet),
+      [excludedSectionSet],
     );
     const targetSingle = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
     const targetMultiple = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
@@ -323,7 +332,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           effectiveExamSource,
           records,
           mockConfig,
-          excludedChapterSet,
+          undefined,
+          excludedSectionSet,
         ),
       [
         banks,
@@ -333,7 +343,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         effectiveExamSource,
         records,
         mockConfig,
-        excludedChapterSet,
+        excludedSectionSet,
       ],
     );
 
@@ -345,7 +355,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
               'all_dedup',
               records,
               mockConfig,
-              excludedChapterSet,
+              undefined,
+              excludedSectionSet,
             )
           : prioritySummary,
       [
@@ -356,7 +367,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         curatedBank,
         records,
         mockConfig,
-        excludedChapterSet,
+        excludedSectionSet,
         prioritySummary,
       ],
     );
@@ -401,7 +412,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
             }
           : undefined,
         mockConfig,
-        excludedChapterSet,
+        undefined,
+        excludedSectionSet,
       );
       timeSpentMsRef.current = {};
       optionChangedCountRef.current = {};
@@ -498,7 +510,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           sourceOptions={sourceOptions}
           priorityMode={priorityMode}
           chapters={chapters}
-          excludedChapterIds={excludedChapterIds ?? []}
+          excludedChapterIds={[]}
+          excludedSectionIds={effectiveExcludedSectionIds}
           targetSingle={targetSingle}
           targetMultiple={targetMultiple}
           effectiveSingle={prioritySummary.effectiveSingleTarget}
@@ -516,6 +529,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           onChangeSource={setExamSource}
           onTogglePriorityMode={handleTogglePriorityMode}
           onToggleExcludeChapter={onToggleExcludeChapter}
+          onToggleExcludeSection={onToggleExcludeSection}
           onResetExcludedChapters={onResetExcludedChapters}
           onStartExam={startNewExam}
           onOpenHistory={openHistoryReport}

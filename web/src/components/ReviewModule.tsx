@@ -26,7 +26,7 @@ import type {
   TelemetryAnswerMeta,
   WrongBookMode,
 } from '../types';
-import { shuffleArray } from '../utils/examGenerator';
+import { resolveExcludedSectionSet, shuffleArray } from '../utils/examGenerator';
 import { computeWeakSections, getMatchedNotePoints } from '../utils/questionUtils';
 import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/storage';
 import type { GradedState } from './practice/PracticeFeedback';
@@ -66,6 +66,7 @@ interface ReviewModuleProps {
   onRemoveFromWrongBook: (questionId: string, options?: { silent?: boolean }) => void;
   onReturnToWrongBook: (questionId: string) => void;
   excludedChapterIds?: readonly string[];
+  excludedSectionIds?: readonly string[];
   onResetExcludedChapters?: () => void;
   onDrillActiveChange?: (active: boolean) => void;
   disputedMap?: Record<string, DisputedQuestionInfo>;
@@ -100,6 +101,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     onRemoveFromWrongBook,
     onReturnToWrongBook,
     excludedChapterIds,
+    excludedSectionIds,
     onDrillActiveChange,
     disputedMap,
     renderFeedbackAction,
@@ -114,31 +116,35 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     const [wrongShowAnswers, setWrongShowAnswers] = useState(true);
     const [multiScope, setMultiScope] = useState<MultiScope>('all');
 
-    const excludedChapterSet = useMemo(
-      () => new Set(excludedChapterIds ?? []),
-      [excludedChapterIds],
+    const excludedSectionSet = useMemo(
+      () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
+      [chapters, excludedChapterIds, excludedSectionIds],
     );
 
     const hiddenWrongCount = useMemo(() => {
-      if (excludedChapterSet.size === 0 || includeExcluded) return 0;
+      if (excludedSectionSet.size === 0 || includeExcluded) return 0;
       let count = 0;
       for (const q of questions) {
-        if (excludedChapterSet.has(q.chapterId) && records[q.id]?.inWrongBook) {
+        if (excludedSectionSet.has(q.sectionId) && records[q.id]?.inWrongBook) {
           count += 1;
         }
       }
       return count;
-    }, [questions, records, excludedChapterSet, includeExcluded]);
+    }, [questions, records, excludedSectionSet, includeExcluded]);
 
     const scopedQuestions = useMemo(() => {
-      if (excludedChapterSet.size === 0 || includeExcluded) return questions;
-      return questions.filter((q) => !excludedChapterSet.has(q.chapterId));
-    }, [questions, excludedChapterSet, includeExcluded]);
+      if (excludedSectionSet.size === 0 || includeExcluded) return questions;
+      return questions.filter((q) => !excludedSectionSet.has(q.sectionId));
+    }, [questions, excludedSectionSet, includeExcluded]);
 
     const scopedChapters = useMemo(() => {
-      if (excludedChapterSet.size === 0 || includeExcluded) return chapters;
-      return chapters.filter((ch) => !excludedChapterSet.has(ch.id));
-    }, [chapters, excludedChapterSet, includeExcluded]);
+      if (excludedSectionSet.size === 0 || includeExcluded) return chapters;
+      return chapters.filter((ch) =>
+        ch.sections.length === 0
+          ? true
+          : ch.sections.some((s) => !excludedSectionSet.has(s.id)),
+      );
+    }, [chapters, excludedSectionSet, includeExcluded]);
 
     const [drillSession, setDrillSession] = useState<{
       title: string;
@@ -573,7 +579,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         ))}
                       </select>
 
-                      {excludedChapterSet.size > 0 && (
+                      {excludedSectionSet.size > 0 && (
                         <button
                           type="button"
                           onClick={() => setIncludeExcluded((prev) => !prev)}
@@ -586,10 +592,10 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                           )}
                         >
                           {includeExcluded ? (
-                            <span>正在含屏蔽章节（点此隐藏）</span>
+                            <span>正在含屏蔽小节（点此隐藏）</span>
                           ) : (
                             <span>
-                              已隐藏 {excludedChapterSet.size} 个屏蔽章
+                              已隐藏 {excludedSectionSet.size} 个屏蔽小节
                               {hiddenWrongCount > 0 ? `（${hiddenWrongCount} 错题）` : ''} · 临时显示
                             </span>
                           )}

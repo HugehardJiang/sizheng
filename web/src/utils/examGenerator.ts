@@ -161,21 +161,68 @@ export interface MockExamComposition {
   priorityShortfall: boolean;
 }
 
+function toIdSet(ids?: ReadonlySet<string> | readonly string[]): Set<string> {
+  if (!ids) return new Set();
+  if (ids instanceof Set) return new Set(ids);
+  return Array.isArray(ids) ? new Set(ids) : new Set();
+}
+
+export function resolveExcludedSectionSet(
+  chapters: readonly ChapterMeta[],
+  excludedChapterIds?: ReadonlySet<string> | readonly string[],
+  excludedSectionIds?: ReadonlySet<string> | readonly string[],
+): Set<string> {
+  const excludedCh = toIdSet(excludedChapterIds);
+  const excludedSec = toIdSet(excludedSectionIds);
+  if (excludedCh.size === 0) return excludedSec;
+  for (const ch of chapters) {
+    if (excludedCh.has(ch.id)) {
+      for (const sec of ch.sections) {
+        excludedSec.add(sec.id);
+      }
+    }
+  }
+  return excludedSec;
+}
+
+export function filterBankByExcludedScope<
+  T extends Pick<QuestionBank, 'chapters' | 'questions'>,
+>(
+  bank: T,
+  excludedChapterIds?: ReadonlySet<string> | readonly string[],
+  excludedSectionIds?: ReadonlySet<string> | readonly string[],
+): T {
+  const excludedCh = toIdSet(excludedChapterIds);
+  const excludedSec = resolveExcludedSectionSet(bank.chapters, excludedCh, excludedSectionIds);
+  if (excludedCh.size === 0 && excludedSec.size === 0) return bank;
+
+  const filteredChapters = bank.chapters
+    .filter((ch) => !excludedCh.has(ch.id))
+    .map((ch) => ({
+      ...ch,
+      sections: ch.sections.filter((s) => !excludedSec.has(s.id)),
+    }))
+    .filter((ch, idx) => {
+      const orig = bank.chapters.find((o) => o.id === ch.id);
+      if (!orig) return idx >= 0;
+      return orig.sections.length === 0 || ch.sections.length > 0;
+    });
+
+  const filteredQuestions = bank.questions.filter(
+    (q) => !excludedCh.has(q.chapterId) && !excludedSec.has(q.sectionId),
+  );
+
+  return {
+    ...bank,
+    chapters: filteredChapters,
+    questions: filteredQuestions,
+  };
+}
+
 export function filterBankByExcludedChapters<
   T extends Pick<QuestionBank, 'chapters' | 'questions'>,
 >(bank: T, excludedChapterIds?: ReadonlySet<string> | readonly string[]): T {
-  const excluded =
-    excludedChapterIds instanceof Set
-      ? excludedChapterIds
-      : Array.isArray(excludedChapterIds) && excludedChapterIds.length > 0
-        ? new Set(excludedChapterIds)
-        : null;
-  if (!excluded || excluded.size === 0) return bank;
-  return {
-    ...bank,
-    chapters: bank.chapters.filter((ch) => !excluded.has(ch.id)),
-    questions: bank.questions.filter((q) => !excluded.has(q.chapterId)),
-  };
+  return filterBankByExcludedScope(bank, excludedChapterIds);
 }
 
 export interface MockPriorityPoolSummary {
@@ -217,10 +264,11 @@ export function inspectMockPriorityPool(
   records: Readonly<Record<string, QuestionRecord>>,
   mockConfig?: Pick<CourseMockConfig, 'singleTarget' | 'multipleTarget'>,
   excludedChapterIds?: ReadonlySet<string> | readonly string[],
+  excludedSectionIds?: ReadonlySet<string> | readonly string[],
 ): MockPriorityPoolSummary {
   const singleTarget = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
   const multipleTarget = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
-  const scopedBank = filterBankByExcludedChapters(bank, excludedChapterIds);
+  const scopedBank = filterBankByExcludedScope(bank, excludedChapterIds, excludedSectionIds);
   const pool = selectMockPool(
     scopedBank.questions,
     source,
@@ -526,10 +574,11 @@ export function generateMockExam(
   priorityOptions?: MockExamPriorityOptions,
   mockConfig?: Pick<CourseMockConfig, 'singleTarget' | 'multipleTarget'>,
   excludedChapterIds?: ReadonlySet<string> | readonly string[],
+  excludedSectionIds?: ReadonlySet<string> | readonly string[],
 ): GeneratedMockExam {
   const singleTarget = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
   const multipleTarget = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
-  const scopedBank = filterBankByExcludedChapters(bank, excludedChapterIds);
+  const scopedBank = filterBankByExcludedScope(bank, excludedChapterIds, excludedSectionIds);
   const pool = selectMockPool(
     scopedBank.questions,
     source,

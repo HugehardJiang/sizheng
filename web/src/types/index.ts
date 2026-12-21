@@ -256,6 +256,7 @@ export interface CoursePrefs {
   lastSectionId: string;
   activeBank: BankFilter;
   excludedChapterIds?: string[];
+  excludedSectionIds?: string[];
   updatedAtMs?: number;
 }
 

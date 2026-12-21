@@ -18,6 +18,17 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.8.1',
+    date: '2026-12-21',
+    title: '章节屏蔽细化到小节',
+    highlights: [
+      {
+        tag: '优化',
+        text: '考试范围屏蔽支持精确到「节」：在章节目录每一节及模考大厅「按节细选」中均可单独屏蔽或恢复具体小节，整章支持三态联动（全选 / 部分屏蔽 / 整章屏蔽）并自动云同步。',
+      },
+    ],
+  },
+  {
     version: '1.8.0',
     date: '2026-12-21',
     title: '章节屏蔽、错题一键掌握与更新日志',

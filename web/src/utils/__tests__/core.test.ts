@@ -11,6 +11,7 @@ import {
   generateMockExam,
   gradeMultipleChoice,
   inspectMockPriorityPool,
+  resolveExcludedSectionSet,
 } from '../examGenerator';
 import { parseClozeSegments, parseMarkdownToSectionNote } from '../notesLoader';
 import { selectStudyQuestions } from '../questionUtils';
@@ -238,7 +239,7 @@ describe('changelog helpers and user-facing purity', () => {
     const newVersions = CHANGELOG_ENTRIES.filter((entry, idx) =>
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
-    expect(newVersions).toEqual(['1.8.0', '1.7.0', '1.6.0', '1.5.2', '1.5.0']);
+    expect(newVersions).toEqual(['1.8.1', '1.8.0', '1.7.0', '1.6.0', '1.5.2', '1.5.0']);
     expect(isChangelogEntryNew('1.4.0', '1.4.0', false)).toBe(false);
     expect(isChangelogEntryNew('1.8.0', null, true)).toBe(true);
     expect(isChangelogEntryNew('1.7.0', null, false)).toBe(false);
@@ -303,5 +304,117 @@ describe('mock exam chapter exclusion', () => {
         'mayuan:ch2',
       ]),
     ).toThrow();
+  });
+
+  it('supports fine-grained section-level exclusion combined with legacy chapter exclusions', () => {
+    const makeQ = (
+      id: string,
+      chapterId: string,
+      sectionId: string,
+      type: 'single' | 'multiple',
+    ): Question => ({
+      id,
+      bankId: 'mayuan:1jikao',
+      bankName: '1机考',
+      chapterId,
+      chapterTitle: chapterId,
+      sectionId,
+      sectionTitle: sectionId,
+      type,
+      number: 1,
+      stem: `题干 ${id}`,
+      options: [
+        { key: 'A', text: '甲' },
+        { key: 'B', text: '乙' },
+      ],
+      answer: ['A'],
+      answerStr: 'A',
+    });
+
+    const bank = {
+      chapters: [
+        {
+          id: 'mayuan:ch1',
+          index: 1,
+          title: '第一章',
+          subtitle: '',
+          sections: [
+            {
+              id: 'mayuan:ch1-s1',
+              chapterId: 'mayuan:ch1',
+              index: 1,
+              title: '第一节',
+              judgeCount: 0,
+              singleCount: 10,
+              multipleCount: 2,
+              totalCount: 12,
+            },
+            {
+              id: 'mayuan:ch1-s2',
+              chapterId: 'mayuan:ch1',
+              index: 2,
+              title: '第二节',
+              judgeCount: 0,
+              singleCount: 10,
+              multipleCount: 2,
+              totalCount: 12,
+            },
+          ],
+        },
+        {
+          id: 'mayuan:ch2',
+          index: 2,
+          title: '第二章',
+          subtitle: '',
+          sections: [
+            {
+              id: 'mayuan:ch2-s1',
+              chapterId: 'mayuan:ch2',
+              index: 1,
+              title: '第一节',
+              judgeCount: 0,
+              singleCount: 10,
+              multipleCount: 2,
+              totalCount: 12,
+            },
+          ],
+        },
+      ],
+      questions: [
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeQ(`mayuan:s11-${i}`, 'mayuan:ch1', 'mayuan:ch1-s1', 'single'),
+        ),
+        ...Array.from({ length: 2 }, (_, i) =>
+          makeQ(`mayuan:m11-${i}`, 'mayuan:ch1', 'mayuan:ch1-s1', 'multiple'),
+        ),
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeQ(`mayuan:s12-${i}`, 'mayuan:ch1', 'mayuan:ch1-s2', 'single'),
+        ),
+        ...Array.from({ length: 2 }, (_, i) =>
+          makeQ(`mayuan:m12-${i}`, 'mayuan:ch1', 'mayuan:ch1-s2', 'multiple'),
+        ),
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeQ(`mayuan:s21-${i}`, 'mayuan:ch2', 'mayuan:ch2-s1', 'single'),
+        ),
+        ...Array.from({ length: 2 }, (_, i) =>
+          makeQ(`mayuan:m21-${i}`, 'mayuan:ch2', 'mayuan:ch2-s1', 'multiple'),
+        ),
+      ],
+    };
+
+    const resolved = resolveExcludedSectionSet(bank.chapters, ['mayuan:ch2'], ['mayuan:ch1-s2']);
+    expect(Array.from(resolved).sort()).toEqual(['mayuan:ch1-s2', 'mayuan:ch2-s1']);
+
+    const exam = generateMockExam(
+      bank,
+      'all_dedup',
+      Math.random,
+      undefined,
+      undefined,
+      ['mayuan:ch2'],
+      ['mayuan:ch1-s2'],
+    );
+    expect(exam.questions).toHaveLength(12);
+    expect(exam.questions.every((q) => q.sectionId === 'mayuan:ch1-s1')).toBe(true);
   });
 });

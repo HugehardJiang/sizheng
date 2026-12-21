@@ -23,6 +23,7 @@ import {
   buildSectionPracticeBatch,
   computeChapterValueReadiness,
 } from '../utils/questionUtils';
+import { resolveExcludedSectionSet } from '../utils/examGenerator';
 import { playSoftClick } from '../utils/sound';
 import { type DailyStats } from '../utils/storage';
 import { DailyMomentumBar } from './DailyMomentumBar';
@@ -159,7 +160,9 @@ interface StudyModuleProps {
   onToggleBookmark: (questionId: string) => void;
   onMarkWrongMastered?: (questionId: string) => void;
   excludedChapterIds?: readonly string[];
+  excludedSectionIds?: readonly string[];
   onToggleExcludeChapter?: (chapterId: string) => void;
+  onToggleExcludeSection?: (sectionId: string) => void;
   onResetExcludedChapters?: () => void;
   disputedMap?: Record<string, DisputedQuestionInfo>;
   renderFeedbackAction?: (question: Question) => React.ReactNode;
@@ -215,15 +218,17 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
     onToggleBookmark,
     onMarkWrongMastered,
     excludedChapterIds,
+    excludedSectionIds,
     onToggleExcludeChapter,
+    onToggleExcludeSection,
     onResetExcludedChapters,
     disputedMap,
     renderFeedbackAction,
     renderFeedbackFooter,
   }) => {
-    const excludedSet = useMemo(
-      () => new Set(excludedChapterIds ?? []),
-      [excludedChapterIds],
+    const excludedSectionSet = useMemo(
+      () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
+      [chapters, excludedChapterIds, excludedSectionIds],
     );
     const curatedBankMeta = useMemo(
       () =>
@@ -453,8 +458,8 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
 
     const handleQuickSprint = () => {
       const scopedPool =
-        excludedSet.size > 0
-          ? allQuestions.filter((q) => !excludedSet.has(q.chapterId))
+        excludedSectionSet.size > 0
+          ? allQuestions.filter((q) => !excludedSectionSet.has(q.sectionId))
           : allQuestions;
       if (scopedPool.length === 0) return;
       setSprintQuestions(
@@ -613,7 +618,9 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
               selectedSectionId={currentInfo.section.id}
               onSelectSection={handleSelectSection}
               excludedChapterIds={excludedChapterIds}
+              excludedSectionIds={excludedSectionIds}
               onToggleExcludeChapter={onToggleExcludeChapter}
+              onToggleExcludeSection={onToggleExcludeSection}
               onResetExcludedChapters={onResetExcludedChapters}
             />
 
@@ -641,7 +648,9 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                     selectedSectionId={currentInfo.section.id}
                     onSelectSection={handleSelectSection}
                     excludedChapterIds={excludedChapterIds}
+                    excludedSectionIds={excludedSectionIds}
                     onToggleExcludeChapter={onToggleExcludeChapter}
+                    onToggleExcludeSection={onToggleExcludeSection}
                     onResetExcludedChapters={onResetExcludedChapters}
                   />
                 </div>
@@ -649,19 +658,19 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
 
               {/* Main Focus Area: 1 Mode at a Time */}
               <div className="min-w-0 space-y-4">
-                {excludedSet.has(currentInfo.chapter.id) && (
+                {excludedSectionSet.has(currentInfo.section.id) && (
                   <InlineAlert
                     tone="info"
-                    title="本章当前已屏蔽（不会出现在模考与智能快刷中）"
-                    description="你仍可在此正常浏览背诵要点或单独练习本章题目。"
+                    title="本节当前已屏蔽（不会出现在模考与智能快刷中）"
+                    description="你仍可在此正常浏览背诵要点或单独练习本节题目。"
                     action={
-                      onToggleExcludeChapter ? (
+                      onToggleExcludeSection ? (
                         <Button
                           variant="outline"
                           size="xs"
-                          onClick={() => onToggleExcludeChapter(currentInfo.chapter.id)}
+                          onClick={() => onToggleExcludeSection(currentInfo.section.id)}
                         >
-                          取消屏蔽
+                          取消屏蔽本节
                         </Button>
                       ) : undefined
                     }

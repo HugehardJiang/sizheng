@@ -107,6 +107,7 @@ import type {
   VaultPayload,
   WrongBookMode,
 } from './types';
+import { resolveExcludedSectionSet } from './utils/examGenerator';
 import {
   buildQuickSprintQuestions,
   dedupeStudyQuestions,
@@ -764,16 +765,29 @@ function AppShell() {
     () => (Array.isArray(activePrefs.excludedChapterIds) ? activePrefs.excludedChapterIds : []),
     [activePrefs.excludedChapterIds],
   );
-  const excludedChapterSet = useMemo(
-    () => new Set(excludedChapterIds),
-    [excludedChapterIds],
+  const excludedSectionIds = useMemo(
+    () => (Array.isArray(activePrefs.excludedSectionIds) ? activePrefs.excludedSectionIds : []),
+    [activePrefs.excludedSectionIds],
+  );
+  const excludedSectionSet = useMemo(
+    () =>
+      resolveExcludedSectionSet(
+        patchedBundle?.chapters ?? [],
+        excludedChapterIds,
+        excludedSectionIds,
+      ),
+    [patchedBundle, excludedChapterIds, excludedSectionIds],
+  );
+  const effectiveExcludedSectionIds = useMemo(
+    () => Array.from(excludedSectionSet),
+    [excludedSectionSet],
   );
   const activeDedupedQuestions = useMemo(
     () =>
-      excludedChapterSet.size > 0
-        ? dedupedAllQuestions.filter((q) => !excludedChapterSet.has(q.chapterId))
+      excludedSectionSet.size > 0
+        ? dedupedAllQuestions.filter((q) => !excludedSectionSet.has(q.sectionId))
         : dedupedAllQuestions,
-    [dedupedAllQuestions, excludedChapterSet],
+    [dedupedAllQuestions, excludedSectionSet],
   );
 
   const studyQuestions = useMemo(
@@ -836,23 +850,61 @@ function AppShell() {
     (chapterId: string) => {
       const ch = patchedBundle?.chapters.find((c) => c.id === chapterId);
       const label = ch ? (ch.index === 0 ? '导论' : ch.title) : '该章节';
-      const cur = Array.isArray(activePrefs.excludedChapterIds)
-        ? activePrefs.excludedChapterIds
-        : [];
-      const exists = cur.includes(chapterId);
-      const next = exists ? cur.filter((id) => id !== chapterId) : [...cur, chapterId];
-      updateActiveCoursePrefs({ excludedChapterIds: next });
+      const secIds = ch?.sections.map((s) => s.id) ?? [];
+      const isFullyExcluded =
+        secIds.length > 0
+          ? secIds.every((sid) => excludedSectionSet.has(sid))
+          : excludedChapterIds.includes(chapterId);
+      const nextSet = new Set(excludedSectionSet);
+      if (isFullyExcluded) {
+        for (const sid of secIds) nextSet.delete(sid);
+      } else {
+        for (const sid of secIds) nextSet.add(sid);
+      }
+      updateActiveCoursePrefs({
+        excludedChapterIds: [],
+        excludedSectionIds: Array.from(nextSet),
+      });
+      notify(
+        isFullyExcluded
+          ? `已恢复「${label}」全部小节至考试范围`
+          : `已屏蔽「${label}」全部小节，模考与快刷将自动跳过`,
+      );
+    },
+    [patchedBundle, excludedSectionSet, excludedChapterIds, updateActiveCoursePrefs, notify],
+  );
+
+  const handleToggleExcludeSection = useCallback(
+    (sectionId: string) => {
+      let label = '该小节';
+      if (patchedBundle) {
+        for (const ch of patchedBundle.chapters) {
+          const found = ch.sections.find((s) => s.id === sectionId);
+          if (found) {
+            label = found.title;
+            break;
+          }
+        }
+      }
+      const nextSet = new Set(excludedSectionSet);
+      const exists = nextSet.has(sectionId);
+      if (exists) nextSet.delete(sectionId);
+      else nextSet.add(sectionId);
+      updateActiveCoursePrefs({
+        excludedChapterIds: [],
+        excludedSectionIds: Array.from(nextSet),
+      });
       notify(
         exists
           ? `已恢复「${label}」至考试范围`
-          : `已屏蔽「${label}」，模考与智能快刷将自动跳过`,
+          : `已屏蔽「${label}」，模考与快刷将自动跳过`,
       );
     },
-    [patchedBundle, activePrefs.excludedChapterIds, updateActiveCoursePrefs, notify],
+    [patchedBundle, excludedSectionSet, updateActiveCoursePrefs, notify],
   );
 
   const handleResetExcludedChapters = useCallback(() => {
-    updateActiveCoursePrefs({ excludedChapterIds: [] });
+    updateActiveCoursePrefs({ excludedChapterIds: [], excludedSectionIds: [] });
     notify('已恢复全部章节至考试范围');
   }, [updateActiveCoursePrefs, notify]);
 
@@ -1498,7 +1550,7 @@ function AppShell() {
     let bookmarked = 0;
     const qs = patchedBundle?.questions ?? [];
     for (const q of qs) {
-      if (excludedChapterSet.has(q.chapterId)) continue;
+      if (excludedSectionSet.has(q.sectionId)) continue;
       const r = records[q.id];
       if (!r) continue;
       if (r.inWrongBook) {
@@ -1514,7 +1566,7 @@ function AppShell() {
       redListCount: red,
       bookmarkCount: bookmarked,
     };
-  }, [patchedBundle, excludedChapterSet, records, nowTs]);
+  }, [patchedBundle, excludedSectionSet, records, nowTs]);
 
   const masteredQuestionsCount = useMemo(() => {
     let count = 0;
@@ -2278,8 +2330,10 @@ function AppShell() {
                     onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
                     onToggleBookmark={handleToggleBookmark}
                     onMarkWrongMastered={handleRemoveFromWrongBook}
-                    excludedChapterIds={excludedChapterIds}
+                    excludedChapterIds={[]}
+                    excludedSectionIds={effectiveExcludedSectionIds}
                     onToggleExcludeChapter={handleToggleExcludeChapter}
+                    onToggleExcludeSection={handleToggleExcludeSection}
                     onResetExcludedChapters={handleResetExcludedChapters}
                     disputedMap={currentPatches.disputed}
                     renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
@@ -2302,8 +2356,10 @@ function AppShell() {
                     onCelebrate={triggerCelebrate}
                     onFinishExam={handleFinishExam}
                     onTelemetryAnswers={handleTelemetryExamAnswers}
-                    excludedChapterIds={excludedChapterIds}
+                    excludedChapterIds={[]}
+                    excludedSectionIds={effectiveExcludedSectionIds}
                     onToggleExcludeChapter={handleToggleExcludeChapter}
+                    onToggleExcludeSection={handleToggleExcludeSection}
                     onResetExcludedChapters={handleResetExcludedChapters}
                   />
                 )}
@@ -2330,7 +2386,8 @@ function AppShell() {
                     onToggleBookmark={handleToggleBookmark}
                     onRemoveFromWrongBook={handleRemoveFromWrongBook}
                     onReturnToWrongBook={handleReturnToWrongBook}
-                    excludedChapterIds={excludedChapterIds}
+                    excludedChapterIds={[]}
+                    excludedSectionIds={effectiveExcludedSectionIds}
                     onResetExcludedChapters={handleResetExcludedChapters}
                     disputedMap={currentPatches.disputed}
                     renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}

@@ -4,6 +4,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EASE_OUT, FOCUS_RING_INSET } from '../lib/motion';
 import { cn } from '../lib/utils';
 import type { BankFilter, BankMeta, ChapterMeta, Question, QuestionRecord } from '../types';
+import { resolveExcludedSectionSet } from '../utils/examGenerator';
 import { Card, Drawer, SwitchPill } from './bui';
 
 interface SidebarTreeProps {
@@ -20,7 +21,9 @@ interface SidebarTreeProps {
   selectedSectionId: string;
   onSelectSection: (sectionId: string) => void;
   excludedChapterIds?: readonly string[];
+  excludedSectionIds?: readonly string[];
   onToggleExcludeChapter?: (chapterId: string) => void;
+  onToggleExcludeSection?: (sectionId: string) => void;
   onResetExcludedChapters?: () => void;
 }
 
@@ -69,12 +72,14 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
     selectedSectionId,
     onSelectSection,
     excludedChapterIds,
+    excludedSectionIds,
     onToggleExcludeChapter,
+    onToggleExcludeSection,
     onResetExcludedChapters,
   }) => {
-    const excludedSet = useMemo(
-      () => new Set(excludedChapterIds ?? []),
-      [excludedChapterIds],
+    const excludedSectionSet = useMemo(
+      () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
+      [chapters, excludedChapterIds, excludedSectionIds],
     );
     const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>(() => {
       const init: Record<string, boolean> = {};
@@ -129,7 +134,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
           chTotal += total;
           chAttempted += attempted;
           chWrong += wrongCount;
-          if (!excludedSet.has(ch.id)) {
+          if (!excludedSectionSet.has(sec.id)) {
             grandTotal += total;
             grandAttempted += attempted;
             grandCorrect += correct;
@@ -152,7 +157,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
           correctShare,
         },
       };
-    }, [chapters, questionsBySection, records, excludedSet]);
+    }, [chapters, questionsBySection, records, excludedSectionSet]);
 
     const allTotal =
       rawAllCount ??
@@ -253,11 +258,11 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
               </div>
             )}
 
-            {excludedSet.size > 0 && (
+            {excludedSectionSet.size > 0 && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
                 <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
                   <EyeOff aria-hidden="true" className="size-3 shrink-0" />
-                  <span className="truncate">已屏蔽 {excludedSet.size} 章</span>
+                  <span className="truncate">已屏蔽 {excludedSectionSet.size} 节</span>
                 </span>
                 {onResetExcludedChapters && (
                   <button
@@ -296,7 +301,13 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
           <ul ref={listRef} className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-2.5">
             {chapters.map((ch) => {
               const isExpanded = expandedChapters[ch.id] ?? true;
-              const isExcluded = excludedSet.has(ch.id);
+              const excludedInChapter = ch.sections.filter((s) =>
+                excludedSectionSet.has(s.id),
+              ).length;
+              const isChapterFullyExcluded =
+                ch.sections.length > 0 && excludedInChapter === ch.sections.length;
+              const isChapterPartial =
+                excludedInChapter > 0 && excludedInChapter < ch.sections.length;
               const chStat = chapterStats.get(ch.id) ?? { total: 0, attempted: 0, wrongCount: 0 };
 
               return (
@@ -309,7 +320,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
                       onClick={() => toggleChapter(ch.id)}
                       className={cn(
                         'flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12.5px] font-medium transition-colors duration-150',
-                        isExcluded
+                        isChapterFullyExcluded
                           ? 'text-zinc-400 opacity-70 hover:bg-zinc-100/70 dark:text-zinc-500 dark:hover:bg-zinc-900/50'
                           : 'text-zinc-800 hover:bg-zinc-100/80 dark:text-zinc-200 dark:hover:bg-zinc-900/70',
                         FOCUS_RING_INSET,
@@ -333,13 +344,22 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
                           className="size-3.5 shrink-0 fill-zinc-400/15 text-zinc-500 dark:fill-zinc-500/20 dark:text-zinc-400"
                         />
                       )}
-                      <span className={cn('min-w-0 flex-1 truncate', isExcluded && 'line-through')}>
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 truncate',
+                          isChapterFullyExcluded && 'line-through',
+                        )}
+                      >
                         {ch.title}
                         {ch.index > 0 && ch.subtitle ? ` ${ch.subtitle}` : ''}
                       </span>
-                      {isExcluded ? (
+                      {isChapterFullyExcluded ? (
                         <span className="shrink-0 rounded bg-amber-100 px-1 py-0.2 text-[9px] font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
                           屏蔽
+                        </span>
+                      ) : isChapterPartial ? (
+                        <span className="shrink-0 rounded bg-amber-100 px-1 py-0.2 text-[9px] font-semibold text-amber-700 tabular-nums dark:bg-amber-500/20 dark:text-amber-300">
+                          屏 {excludedInChapter}/{ch.sections.length}
                         </span>
                       ) : (
                         !isExpanded &&
@@ -354,22 +374,26 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
                       <button
                         type="button"
                         onClick={() => onToggleExcludeChapter(ch.id)}
-                        aria-label={isExcluded ? `恢复「${ch.title}」` : `屏蔽「${ch.title}」`}
-                        aria-pressed={isExcluded}
+                        aria-label={
+                          isChapterFullyExcluded
+                            ? `恢复「${ch.title}」全部小节`
+                            : `屏蔽「${ch.title}」全部小节`
+                        }
+                        aria-pressed={isChapterFullyExcluded}
                         title={
-                          isExcluded
-                            ? '取消屏蔽（重新纳入模考与快刷范围）'
-                            : '屏蔽本章（不考内容，跳过模考与快刷）'
+                          isChapterFullyExcluded
+                            ? '取消屏蔽整章（恢复本章全部小节）'
+                            : '一键屏蔽本章全部小节'
                         }
                         className={cn(
                           'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-opacity duration-150',
-                          isExcluded
+                          isChapterFullyExcluded || isChapterPartial
                             ? 'text-amber-600 opacity-100 hover:bg-amber-100/80 dark:text-amber-400 dark:hover:bg-amber-500/20'
                             : 'text-zinc-400 opacity-60 hover:bg-zinc-100 hover:text-zinc-700 hover:opacity-100 lg:opacity-0 lg:group-hover/ch:opacity-100 lg:focus-visible:opacity-100 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200',
                           FOCUS_RING_INSET,
                         )}
                       >
-                        {isExcluded ? (
+                        {isChapterFullyExcluded || isChapterPartial ? (
                           <EyeOff aria-hidden="true" className="size-3.5" />
                         ) : (
                           <Eye aria-hidden="true" className="size-3.5" />
@@ -402,73 +426,116 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
                             pct: 0,
                           };
                           const active = sec.id === selectedSectionId;
+                          const isSecExcluded = excludedSectionSet.has(sec.id);
                           const completed = st.total > 0 && st.pct === 100;
 
                           return (
                             <li key={sec.id} className="list-none py-0.5">
-                              <button
-                                type="button"
-                                data-tree-row=""
-                                aria-current={active ? 'page' : undefined}
-                                onClick={() => onSelectSection(sec.id)}
-                                title={
-                                  st.accuracy !== null
-                                    ? `正确率 ${st.accuracy}%（已刷 ${st.attempted}/${st.total}）`
-                                    : undefined
-                                }
-                                style={{ paddingLeft: 10 + INDENT }}
-                                className={cn(
-                                  'group relative w-full rounded-lg py-1.5 pr-2.5 text-left transition-colors duration-150',
-                                  active
-                                    ? 'bg-zinc-100 text-zinc-950 ring-1 ring-zinc-300/80 ring-inset dark:bg-zinc-900 dark:text-zinc-50 dark:ring-zinc-700/80'
-                                    : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900/50 dark:hover:text-zinc-100',
-                                  FOCUS_RING_INSET,
-                                )}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span
+                              <div className="group/sec flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  data-tree-row=""
+                                  aria-current={active ? 'page' : undefined}
+                                  onClick={() => onSelectSection(sec.id)}
+                                  title={
+                                    st.accuracy !== null
+                                      ? `正确率 ${st.accuracy}%（已刷 ${st.attempted}/${st.total}）`
+                                      : undefined
+                                  }
+                                  style={{ paddingLeft: 10 + INDENT }}
+                                  className={cn(
+                                    'group relative min-w-0 flex-1 rounded-lg py-1.5 pr-2 text-left transition-colors duration-150',
+                                    isSecExcluded && 'opacity-65',
+                                    active
+                                      ? 'bg-zinc-100 text-zinc-950 ring-1 ring-zinc-300/80 ring-inset dark:bg-zinc-900 dark:text-zinc-50 dark:ring-zinc-700/80'
+                                      : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900/50 dark:hover:text-zinc-100',
+                                    FOCUS_RING_INSET,
+                                  )}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span
+                                      className={cn(
+                                        'min-w-0 truncate text-xs',
+                                        active ? 'font-semibold' : 'font-normal',
+                                        isSecExcluded && 'line-through',
+                                      )}
+                                    >
+                                      {sec.title}
+                                    </span>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      {isSecExcluded ? (
+                                        <span className="shrink-0 rounded bg-amber-100 px-1 py-0.2 text-[9px] font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                                          屏蔽
+                                        </span>
+                                      ) : (
+                                        <>
+                                          {completed && (
+                                            <CheckCircle2
+                                              aria-label="已刷完"
+                                              className="size-3 text-emerald-600 dark:text-emerald-400"
+                                            />
+                                          )}
+                                          {st.wrongCount > 0 && (
+                                            <span
+                                              title={`错题 ${st.wrongCount} 道`}
+                                              className="size-1.5 rounded-full bg-rose-500"
+                                            />
+                                          )}
+                                        </>
+                                      )}
+                                      <span className="text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                                        {st.total === 0 ? '—' : `${st.attempted}/${st.total}`}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {st.total > 0 && (
+                                    <div className="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800">
+                                      <div
+                                        className={cn(
+                                          'h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                                          completed
+                                            ? 'bg-emerald-500 dark:bg-emerald-400'
+                                            : active
+                                              ? 'bg-zinc-900 dark:bg-zinc-200'
+                                              : 'bg-zinc-400 dark:bg-zinc-600',
+                                        )}
+                                        style={{ width: `${st.pct}%` }}
+                                      />
+                                    </div>
+                                  )}
+                                </button>
+                                {onToggleExcludeSection && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleExcludeSection(sec.id)}
+                                    aria-label={
+                                      isSecExcluded
+                                        ? `恢复「${sec.title}」`
+                                        : `屏蔽「${sec.title}」`
+                                    }
+                                    aria-pressed={isSecExcluded}
+                                    title={
+                                      isSecExcluded
+                                        ? '取消屏蔽本节（重新纳入模考与快刷范围）'
+                                        : '屏蔽本节（不考内容，跳过模考与快刷）'
+                                    }
                                     className={cn(
-                                      'min-w-0 truncate text-xs',
-                                      active ? 'font-semibold' : 'font-normal',
+                                      'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-opacity duration-150',
+                                      isSecExcluded
+                                        ? 'text-amber-600 opacity-100 hover:bg-amber-100/80 dark:text-amber-400 dark:hover:bg-amber-500/20'
+                                        : 'text-zinc-400 opacity-50 hover:bg-zinc-100 hover:text-zinc-700 hover:opacity-100 lg:opacity-0 lg:group-hover/sec:opacity-100 lg:focus-visible:opacity-100 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200',
+                                      FOCUS_RING_INSET,
                                     )}
                                   >
-                                    {sec.title}
-                                  </span>
-                                  <div className="flex shrink-0 items-center gap-1.5">
-                                    {completed && (
-                                      <CheckCircle2
-                                        aria-label="已刷完"
-                                        className="size-3 text-emerald-600 dark:text-emerald-400"
-                                      />
+                                    {isSecExcluded ? (
+                                      <EyeOff aria-hidden="true" className="size-3" />
+                                    ) : (
+                                      <Eye aria-hidden="true" className="size-3" />
                                     )}
-                                    {st.wrongCount > 0 && (
-                                      <span
-                                        title={`错题 ${st.wrongCount} 道`}
-                                        className="size-1.5 rounded-full bg-rose-500"
-                                      />
-                                    )}
-                                    <span className="text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
-                                      {st.total === 0 ? '—' : `${st.attempted}/${st.total}`}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {st.total > 0 && (
-                                  <div className="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800">
-                                    <div
-                                      className={cn(
-                                        'h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]',
-                                        completed
-                                          ? 'bg-emerald-500 dark:bg-emerald-400'
-                                          : active
-                                            ? 'bg-zinc-900 dark:bg-zinc-200'
-                                            : 'bg-zinc-400 dark:bg-zinc-600',
-                                      )}
-                                      style={{ width: `${st.pct}%` }}
-                                    />
-                                  </div>
+                                  </button>
                                 )}
-                              </button>
+                              </div>
                             </li>
                           );
                         })}
