@@ -1337,15 +1337,86 @@ function AppShell() {
     [notify],
   );
 
-  // Lookup question across loaded course bundles for AdminWorkbench errata editing
-  const getQuestionById = useCallback(
-    (courseId: CourseId, questionId: string): Question | undefined => {
-      const base = bundlesByCourse[courseId];
-      if (!base) return undefined;
+  // Preload all course bundles when AdminWorkbench opens so comments/errata across all courses can preview questions.
+  useEffect(() => {
+    if (!adminOpen) return;
+    let cancelled = false;
+
+    const preload = async () => {
+      const missing = COURSE_LIST.filter((c) => !bundlesRef.current[c.id]);
+      if (missing.length === 0) return;
+
+      let currentManifest = manifestRef.current;
+      if (!currentManifest) {
+        currentManifest = await fetchSiteManifest();
+        if (!cancelled && currentManifest) {
+          setManifest(currentManifest);
+        }
+      }
+
+      const loaded = await Promise.all(
+        missing.map(async (c) => {
+          try {
+            const [{ bundle }, patches] = await Promise.all([
+              loadCourseBundle(c.id, currentManifest),
+              fetchCoursePatches(c.id),
+            ]);
+            return { courseId: c.id, bundle, patches };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      if (cancelled) return;
+
+      setBundlesByCourse((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const item of loaded) {
+          if (item && !next[item.courseId]) {
+            next[item.courseId] = item.bundle;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setPatchesByCourse((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const item of loaded) {
+          if (item && !next[item.courseId]) {
+            next[item.courseId] = item.patches;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    void preload();
+    return () => {
+      cancelled = true;
+    };
+  }, [adminOpen]);
+
+  // O(1) lookup map across loaded course bundles (with live hot-patches overlaid) for AdminWorkbench.
+  const questionLookupByCourse = useMemo(() => {
+    const out: Record<string, Map<string, Question>> = {};
+    for (const [courseId, base] of Object.entries(bundlesByCourse)) {
       const patched = applyPatchesToBundle(base, patchesByCourse[courseId]);
-      return patched.questions.find((q) => q.id === questionId);
-    },
-    [bundlesByCourse, patchesByCourse],
+      const map = new Map<string, Question>();
+      for (const q of patched.questions) {
+        map.set(q.id, q);
+      }
+      out[courseId] = map;
+    }
+    return out;
+  }, [bundlesByCourse, patchesByCourse]);
+
+  const getQuestionById = useCallback(
+    (courseId: CourseId, questionId: string): Question | undefined =>
+      questionLookupByCourse[courseId]?.get(questionId),
+    [questionLookupByCourse],
   );
 
   // Per-course statistics (strictly isolated to activeCourse questions)

@@ -1,4 +1,5 @@
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -33,6 +34,7 @@ import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 import type { CourseId, Question } from '../../types';
 import { ERRATA_CATEGORY_LABELS } from '../errata/constants';
+import { buildErrataAnalysisPrompt, copyTextToClipboard } from './errataPrompt';
 
 export interface AdminErrataTabProps {
   getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
@@ -115,6 +117,27 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PatchDraft>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
+  const [previewPromptKey, setPreviewPromptKey] = useState<string | null>(null);
+
+  const handleCopyAIPrompt = async (group: AdminReportGroupDTO) => {
+    const key = `${group.courseId}::${group.questionId}`;
+    const base = getQuestionById?.(group.courseId, group.questionId);
+    const promptText = buildErrataAnalysisPrompt(group, base);
+    const ok = await copyTextToClipboard(promptText);
+    if (ok) {
+      setCopiedPromptKey(key);
+      setError(null);
+      setNotice(`已复制 ${group.questionId} 的 AI 考证 Prompt，可直接粘贴给任意 AI 联网核查。`);
+      window.setTimeout(() => {
+        setCopiedPromptKey((cur) => (cur === key ? null : cur));
+      }, 2500);
+    } else {
+      setExpandedKey(key);
+      setPreviewPromptKey(key);
+      setError('当前浏览器限制了自动剪贴板写入，已为你展开 Prompt 预览框，请手动全选复制。');
+    }
+  };
 
   const triggerReload = useCallback(() => {
     setLoading(true);
@@ -423,16 +446,16 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
                   key={key}
                   className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950"
                 >
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleExpand(group)}
-                    className={cn(
-                      'flex w-full cursor-pointer items-start justify-between gap-3 p-3.5 text-left transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-900/60',
-                      FOCUS_RING,
-                    )}
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex w-full items-start justify-between gap-2 p-3.5 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-900/60">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleExpand(group)}
+                      className={cn(
+                        'min-w-0 flex-1 cursor-pointer space-y-1 text-left',
+                        FOCUS_RING,
+                      )}
+                    >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="outline" size="sm">
                           {COURSE_LABELS[group.courseId] ?? group.courseId}
@@ -467,23 +490,98 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
                       <p className="line-clamp-2 text-xs text-zinc-600 dark:text-zinc-400">
                         {baseQ?.stem ?? group.reports[0]?.detail ?? '（点击展开编辑热补丁）'}
                       </p>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => void handleCopyAIPrompt(group)}
+                        className={cn(
+                          'gap-1',
+                          copiedPromptKey === key &&
+                            'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300',
+                        )}
+                      >
+                        {copiedPromptKey === key ? (
+                          <Check aria-hidden="true" className="size-3" />
+                        ) : (
+                          <Sparkles aria-hidden="true" className="size-3" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {copiedPromptKey === key ? '已复制' : 'AI 核查 Prompt'}
+                        </span>
+                      </Button>
+                      <button
+                        type="button"
+                        aria-label={isExpanded ? '收起工单' : '展开工单'}
+                        onClick={() => toggleExpand(group)}
+                        className={cn(
+                          'inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200',
+                          FOCUS_RING,
+                        )}
+                      >
+                        {isExpanded ? (
+                          <ChevronUp aria-hidden="true" className="size-4" />
+                        ) : (
+                          <ChevronDown aria-hidden="true" className="size-4" />
+                        )}
+                      </button>
                     </div>
-                    <span className="mt-0.5 shrink-0 text-zinc-400">
-                      {isExpanded ? (
-                        <ChevronUp aria-hidden="true" className="size-4" />
-                      ) : (
-                        <ChevronDown aria-hidden="true" className="size-4" />
-                      )}
-                    </span>
-                  </button>
+                  </div>
 
                   {isExpanded && draft && (
                     <div className="space-y-4 border-t border-zinc-200 bg-zinc-50/50 p-4 dark:border-zinc-800 dark:bg-zinc-900/30">
                       {/* Reporter submissions */}
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                          同学反馈明细 ({group.reports.length})
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                            同学反馈明细 ({group.reports.length})
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() =>
+                                setPreviewPromptKey((cur) => (cur === key ? null : key))
+                              }
+                            >
+                              {previewPromptKey === key ? '收起 Prompt' : '预览 Prompt'}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={() => void handleCopyAIPrompt(group)}
+                              className={cn(
+                                'gap-1',
+                                copiedPromptKey === key &&
+                                  'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300',
+                              )}
+                            >
+                              {copiedPromptKey === key ? (
+                                <Check aria-hidden="true" className="size-3" />
+                              ) : (
+                                <Sparkles aria-hidden="true" className="size-3" />
+                              )}
+                              <span>
+                                {copiedPromptKey === key ? '已复制 Prompt' : '一键复制 AI 考证 Prompt'}
+                              </span>
+                            </Button>
+                          </div>
                         </div>
+
+                        {previewPromptKey === key && (
+                          <textarea
+                            readOnly
+                            rows={10}
+                            value={buildErrataAnalysisPrompt(group, baseQ)}
+                            onFocus={(e) => e.currentTarget.select()}
+                            className={cn(
+                              INPUT_CLASS,
+                              'bui-mono bg-zinc-50 text-[11px] leading-relaxed dark:bg-zinc-900/80',
+                            )}
+                          />
+                        )}
                         <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                           {group.reports.map((rep) => (
                             <div

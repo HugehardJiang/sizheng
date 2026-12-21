@@ -101,6 +101,7 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
                 <AdminCommentsTab
                   key={commentInitialFilter ?? 'default'}
                   initialStatusFilter={commentInitialFilter}
+                  getQuestionById={getQuestionById}
                 />
               )}
               {activeTab === 'vault' && <AdminVaultTab />}

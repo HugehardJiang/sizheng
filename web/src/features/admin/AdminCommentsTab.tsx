@@ -1,6 +1,9 @@
 import {
+  BookOpen,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -21,6 +24,7 @@ import {
 import { Badge, Button, EmptyState, InlineAlert, SwitchPill } from '../../components/bui';
 import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
+import type { CourseId, Question } from '../../types';
 
 const TAG_LABELS: Record<string, string> = {
   mnemonic: '记忆口诀',
@@ -53,12 +57,20 @@ const REPORT_REASON_LABELS: Record<string, string> = {
   misleading: '误导他人',
 };
 
+const QUESTION_TYPE_LABELS: Record<Question['type'], string> = {
+  single: '单选题',
+  multiple: '多选题',
+  judge: '判断题',
+};
+
 export interface AdminCommentsTabProps {
   initialStatusFilter?: 'pending' | 'reported' | 'approved' | 'rejected' | 'all';
+  getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
 }
 
 export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
   initialStatusFilter = 'pending',
+  getQuestionById,
 }) => {
   const [statusFilter, setStatusFilter] = useState<
     'pending' | 'reported' | 'approved' | 'rejected' | 'all'
@@ -78,6 +90,11 @@ export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [expandedQuestionIds, setExpandedQuestionIds] = useState<Record<number, boolean>>({});
+
+  const toggleQuestionPreview = (commentId: number) => {
+    setExpandedQuestionIds((prev) => ({ ...prev, [commentId]: !prev[commentId] }));
+  };
 
   const triggerReload = useCallback(() => {
     setLoading(true);
@@ -341,77 +358,195 @@ export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
           {comments.map((c) => {
             const st = STATUS_BADGE[c.status] ?? { label: c.status, variant: 'subtle' as const };
             const isBusy = busyId === c.id;
+            const isQuestionExpanded = Boolean(expandedQuestionIds[c.id]);
+            const linkedQuestion = getQuestionById?.(c.courseId, c.questionId);
             return (
               <div
                 key={c.id}
-                className="flex flex-col gap-2.5 rounded-2xl border border-zinc-200 bg-white p-3.5 sm:flex-row sm:items-start sm:justify-between dark:border-zinc-800 dark:bg-zinc-950"
+                className="flex flex-col gap-2.5 rounded-2xl border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-950"
               >
-                <div className="min-w-0 flex-1 space-y-1.5 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-semibold text-zinc-950 dark:text-zinc-50">
-                      {c.displayName || c.username}
-                    </span>
-                    <span className="text-[11px] text-zinc-400">@{c.username}</span>
-                    <Badge variant="outline" size="sm">
-                      {COURSE_LABELS[c.courseId] ?? c.courseId}
-                    </Badge>
-                    <span className="bui-mono text-[11px] text-zinc-500">{c.questionId}</span>
-                    <Badge variant="subtle" size="sm">
-                      {TAG_LABELS[c.tag] ?? c.tag}
-                    </Badge>
-                    <Badge variant={st.variant} size="sm">
-                      {st.label}
-                    </Badge>
-                    {(c.reportCount ?? 0) > 0 && (
-                      <Badge variant="danger" size="sm">
-                        被举报 {c.reportCount} 次
-                        {c.topReportReason
-                          ? ` · ${REPORT_REASON_LABELS[c.topReportReason] ?? c.topReportReason}`
-                          : ''}
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1 space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-zinc-950 dark:text-zinc-50">
+                        {c.displayName || c.username}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">@{c.username}</span>
+                      <Badge variant="outline" size="sm">
+                        {COURSE_LABELS[c.courseId] ?? c.courseId}
                       </Badge>
-                    )}
+                      <span className="bui-mono text-[11px] text-zinc-500">{c.questionId}</span>
+                      {getQuestionById && (
+                        <button
+                          type="button"
+                          aria-expanded={isQuestionExpanded}
+                          onClick={() => toggleQuestionPreview(c.id)}
+                          className={cn(
+                            'inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800',
+                            FOCUS_RING,
+                          )}
+                        >
+                          <BookOpen aria-hidden="true" className="size-3" />
+                          <span>{isQuestionExpanded ? '收起原题' : '查看原题'}</span>
+                          {isQuestionExpanded ? (
+                            <ChevronUp aria-hidden="true" className="size-3" />
+                          ) : (
+                            <ChevronDown aria-hidden="true" className="size-3" />
+                          )}
+                        </button>
+                      )}
+                      <Badge variant="subtle" size="sm">
+                        {TAG_LABELS[c.tag] ?? c.tag}
+                      </Badge>
+                      <Badge variant={st.variant} size="sm">
+                        {st.label}
+                      </Badge>
+                      {(c.reportCount ?? 0) > 0 && (
+                        <Badge variant="danger" size="sm">
+                          被举报 {c.reportCount} 次
+                          {c.topReportReason
+                            ? ` · ${REPORT_REASON_LABELS[c.topReportReason] ?? c.topReportReason}`
+                            : ''}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-700 dark:text-zinc-300">
+                      {c.content}
+                    </p>
                   </div>
-                  <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-700 dark:text-zinc-300">
-                    {c.content}
-                  </p>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {(c.status !== 'approved' || (c.reportCount ?? 0) > 0) && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        disabled={isBusy}
+                        onClick={() => void handleModerate(c.id, 'approve')}
+                        className="gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/30 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
+                      >
+                        <Check aria-hidden="true" className="size-3.5" />
+                        <span>{(c.reportCount ?? 0) > 0 ? '忽略举报' : '通过'}</span>
+                      </Button>
+                    )}
+                    {c.status !== 'rejected' && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        disabled={isBusy}
+                        onClick={() => void handleModerate(c.id, 'reject')}
+                        className="gap-1"
+                      >
+                        <X aria-hidden="true" className="size-3.5" />
+                        <span>拒绝</span>
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={isBusy}
+                      onClick={() => void handleModerate(c.id, 'delete')}
+                      aria-label="删除评论"
+                      className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                    >
+                      <Trash2 aria-hidden="true" className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {(c.status !== 'approved' || (c.reportCount ?? 0) > 0) && (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={isBusy}
-                      onClick={() => void handleModerate(c.id, 'approve')}
-                      className="gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/30 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
-                    >
-                      <Check aria-hidden="true" className="size-3.5" />
-                      <span>{(c.reportCount ?? 0) > 0 ? '忽略举报' : '通过'}</span>
-                    </Button>
-                  )}
-                  {c.status !== 'rejected' && (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={isBusy}
-                      onClick={() => void handleModerate(c.id, 'reject')}
-                      className="gap-1"
-                    >
-                      <X aria-hidden="true" className="size-3.5" />
-                      <span>拒绝</span>
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={isBusy}
-                    onClick={() => void handleModerate(c.id, 'delete')}
-                    aria-label="删除评论"
-                    className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                  >
-                    <Trash2 aria-hidden="true" className="size-3.5" />
-                  </Button>
-                </div>
+                {isQuestionExpanded && (
+                  <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 text-xs dark:border-zinc-800/80 dark:bg-zinc-900/50">
+                    {linkedQuestion ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <Badge variant="outline" size="sm">
+                            {QUESTION_TYPE_LABELS[linkedQuestion.type]}
+                          </Badge>
+                          <span>
+                            {linkedQuestion.chapterTitle} · {linkedQuestion.sectionTitle}
+                          </span>
+                          <Badge variant="subtle" size="sm">
+                            {linkedQuestion.bankName}
+                          </Badge>
+                          {linkedQuestion.patched && (
+                            <Badge variant="success" size="sm">
+                              已热修
+                            </Badge>
+                          )}
+                        </div>
+
+                        <p className="whitespace-pre-wrap text-[13px] font-medium leading-relaxed text-zinc-950 dark:text-zinc-50">
+                          {linkedQuestion.stem}
+                        </p>
+
+                        {linkedQuestion.options.length > 0 && (
+                          <div className="space-y-1">
+                            {linkedQuestion.options.map((opt) => {
+                              const isCorrect = linkedQuestion.answer.includes(opt.key);
+                              const label =
+                                linkedQuestion.type === 'judge'
+                                  ? opt.key === 'T'
+                                    ? '对 (T)'
+                                    : opt.key === 'F'
+                                      ? '错 (F)'
+                                      : opt.key
+                                  : opt.key;
+                              return (
+                                <div
+                                  key={opt.key}
+                                  className={cn(
+                                    'flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs',
+                                    isCorrect
+                                      ? 'border-emerald-300 bg-emerald-50/70 font-medium text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                                      : 'border-zinc-200/70 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300',
+                                  )}
+                                >
+                                  <span className="bui-mono shrink-0 font-semibold">{label}.</span>
+                                  <span className="flex-1 whitespace-pre-wrap">{opt.text}</span>
+                                  {isCorrect && (
+                                    <span className="shrink-0 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                      正确答案
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="space-y-1 border-t border-zinc-200/70 pt-2 text-[11px] leading-relaxed text-zinc-600 dark:border-zinc-800 dark:text-zinc-400">
+                          <div>
+                            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              参考答案：
+                            </span>
+                            <span className="bui-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                              {linkedQuestion.answerStr}
+                            </span>
+                          </div>
+                          {linkedQuestion.explanation && (
+                            <p className="whitespace-pre-wrap">
+                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                                解析：
+                              </span>
+                              {linkedQuestion.explanation}
+                            </p>
+                          )}
+                          {linkedQuestion.answerNote && (
+                            <p className="whitespace-pre-wrap">
+                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                                备注：
+                              </span>
+                              {linkedQuestion.answerNote}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        暂未在本地题库中找到题目 <span className="bui-mono">{c.questionId}</span>（可能该科目题库仍在后台加载中，或该题已被下架/移除）。
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
