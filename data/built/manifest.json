@@ -1,14 +1,14 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-20T11:30:35Z",
+  "generatedAt": "2026-12-21T07:00:38Z",
   "courses": [
     {
       "id": "mayuan",
       "name": "马克思主义基本原理",
       "shortName": "马原",
-      "bundleHash": "06a8cfedf209",
-      "bundleUrl": "/data/courses/mayuan/bundle.06a8cfedf209.json",
-      "bundleBytes": 1962306,
+      "bundleHash": "5e9414dbb9f2",
+      "bundleUrl": "/data/courses/mayuan/bundle.5e9414dbb9f2.json",
+      "bundleBytes": 1963688,
       "vaultHash": "3f21a785b74c",
       "vaultUrl": "/data/courses/mayuan/vault.3f21a785b74c.enc.json",
       "vaultBytes": 110688,

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T11:30:35Z",
+  "generatedAt": "2026-12-21T07:00:38Z",
   "courses": {
     "mayuan": {
       "questions": {
@@ -79,7 +79,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 131
+          "textLen": 128
         },
         "mayuan:1000-ch0-s1-s-007": {
           "type": "single",
@@ -313,7 +313,7 @@
           "answer": [
             "B"
           ],
-          "textLen": 48
+          "textLen": 49
         },
         "mayuan:1000-ch0-s1-s-025": {
           "type": "single",
@@ -781,7 +781,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 56
+          "textLen": 57
         },
         "mayuan:1000-ch1-s1-s-032": {
           "type": "single",
@@ -1013,7 +1013,7 @@
             "D"
           ],
           "answer": [
-            "D"
+            "B"
           ],
           "textLen": 50
         },
@@ -1211,7 +1211,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 75
+          "textLen": 76
         },
         "mayuan:1000-ch1-s1-s-065": {
           "type": "single",
@@ -1652,7 +1652,7 @@
             "D"
           ],
           "answer": [
-            "C"
+            "B"
           ],
           "textLen": 80
         },
@@ -1797,7 +1797,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 113
+          "textLen": 108
         },
         "mayuan:1000-ch1-s1-s-110": {
           "type": "single",
@@ -1855,13 +1855,15 @@
           "type": "multiple",
           "options": [
             "A",
-            "B"
+            "B",
+            "C",
+            "D"
           ],
           "answer": [
             "A",
             "B"
           ],
-          "textLen": 43
+          "textLen": 65
         },
         "mayuan:1000-ch1-s2-s-001": {
           "type": "single",
@@ -2041,7 +2043,7 @@
             "D"
           ],
           "answer": [
-            "A"
+            "B"
           ],
           "textLen": 70
         },
@@ -2628,7 +2630,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 71
+          "textLen": 69
         },
         "mayuan:1000-ch1-s2-s-060": {
           "type": "single",
@@ -2654,7 +2656,7 @@
           "answer": [
             "B"
           ],
-          "textLen": 97
+          "textLen": 96
         },
         "mayuan:1000-ch1-s2-s-062": {
           "type": "single",
@@ -2745,7 +2747,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 54
+          "textLen": 53
         },
         "mayuan:1000-ch1-s2-s-069": {
           "type": "single",
@@ -3538,7 +3540,7 @@
           "answer": [
             "A"
           ],
-          "textLen": 63
+          "textLen": 64
         },
         "mayuan:1000-ch2-s1-s-002": {
           "type": "single",
@@ -3656,7 +3658,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 29
+          "textLen": 30
         },
         "mayuan:1000-ch2-s1-s-011": {
           "type": "single",
@@ -3823,7 +3825,7 @@
             "D"
           ],
           "answer": [
-            "B"
+            "C"
           ],
           "textLen": 101
         },
@@ -4226,7 +4228,7 @@
             "D"
           ],
           "answer": [
-            "C"
+            "B"
           ],
           "textLen": 72
         },
@@ -4280,7 +4282,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 111
+          "textLen": 112
         },
         "mayuan:1000-ch2-s1-s-059": {
           "type": "single",
@@ -4317,7 +4319,7 @@
             "D"
           ],
           "answer": [
-            "C"
+            "B"
           ],
           "textLen": 71
         },
@@ -4423,7 +4425,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 76
+          "textLen": 77
         },
         "mayuan:1000-ch2-s1-s-070": {
           "type": "single",
@@ -4449,7 +4451,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 81
+          "textLen": 82
         },
         "mayuan:1000-ch2-s1-s-072": {
           "type": "single",
@@ -5008,7 +5010,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 54
+          "textLen": 48
         },
         "mayuan:1000-ch2-s3-s-002": {
           "type": "single",
@@ -5019,9 +5021,9 @@
             "D"
           ],
           "answer": [
-            "D"
+            "B"
           ],
-          "textLen": 46
+          "textLen": 34
         },
         "mayuan:1000-ch2-s3-s-003": {
           "type": "single",
@@ -5669,7 +5671,7 @@
             "D"
           ],
           "answer": [
-            "B"
+            "D"
           ],
           "textLen": 52
         },
@@ -6321,7 +6323,7 @@
           "answer": [
             "B"
           ],
-          "textLen": 51
+          "textLen": 34
         },
         "mayuan:1000-ch3-s1-s-097": {
           "type": "single",
@@ -6334,7 +6336,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 47
+          "textLen": 46
         },
         "mayuan:1000-ch3-s1-s-098": {
           "type": "single",
@@ -6841,7 +6843,7 @@
           "answer": [
             "B"
           ],
-          "textLen": 69
+          "textLen": 71
         },
         "mayuan:1000-ch3-s1-s-137": {
           "type": "single",
@@ -11207,6 +11209,7 @@
             "D"
           ],
           "answer": [
+            "A",
             "B",
             "C"
           ],
@@ -11612,7 +11615,7 @@
             "C",
             "D"
           ],
-          "textLen": 33
+          "textLen": 32
         },
         "mayuan:103-ch1-s1-m-008": {
           "type": "multiple",
@@ -11638,6 +11641,7 @@
             "D"
           ],
           "answer": [
+            "B",
             "C",
             "D"
           ],
@@ -12160,7 +12164,6 @@
           ],
           "answer": [
             "A",
-            "C",
             "D"
           ],
           "textLen": 127
@@ -12642,7 +12645,7 @@
             "D"
           ],
           "answer": [
-            "C"
+            "B"
           ],
           "textLen": 41
         },
@@ -13461,7 +13464,7 @@
           "answer": [
             "A"
           ],
-          "textLen": 46
+          "textLen": 43
         },
         "mayuan:103-ch2-s2-s-008": {
           "type": "single",
@@ -13565,7 +13568,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 50
+          "textLen": 52
         },
         "mayuan:103-ch2-s2-s-016": {
           "type": "single",
@@ -13665,7 +13668,7 @@
           "answer": [
             "F"
           ],
-          "textLen": 103
+          "textLen": 104
         },
         "mayuan:103-ch3-s1-m-001": {
           "type": "multiple",
@@ -13741,7 +13744,7 @@
             "C",
             "D"
           ],
-          "textLen": 80
+          "textLen": 79
         },
         "mayuan:103-ch3-s1-m-006": {
           "type": "multiple",
@@ -14113,7 +14116,7 @@
           "answer": [
             "A"
           ],
-          "textLen": 43
+          "textLen": 44
         },
         "mayuan:103-ch3-s1-s-025": {
           "type": "single",
@@ -15952,7 +15955,7 @@
             "A",
             "C"
           ],
-          "textLen": 43
+          "textLen": 48
         },
         "mayuan:1jikao-ch0-s1-m-006": {
           "type": "multiple",
@@ -15999,7 +16002,7 @@
             "D",
             "E"
           ],
-          "textLen": 50
+          "textLen": 55
         },
         "mayuan:1jikao-ch0-s1-m-009": {
           "type": "multiple",
@@ -16449,7 +16452,7 @@
             "D",
             "E"
           ],
-          "textLen": 119
+          "textLen": 124
         },
         "mayuan:1jikao-ch1-s1-m-013": {
           "type": "multiple",
@@ -17903,7 +17906,7 @@
           "answer": [
             "B"
           ],
-          "textLen": 93
+          "textLen": 92
         },
         "mayuan:1jikao-ch1-s2-s-034": {
           "type": "single",
@@ -18277,7 +18280,7 @@
             "B",
             "D"
           ],
-          "textLen": 38
+          "textLen": 39
         },
         "mayuan:1jikao-ch2-s1-m-022": {
           "type": "multiple",
@@ -18334,7 +18337,7 @@
           ],
           "answer": [
             "A",
-            "D"
+            "C"
           ],
           "textLen": 56
         },
@@ -18728,7 +18731,7 @@
             "D"
           ],
           "answer": [
-            "C"
+            "A"
           ],
           "textLen": 102
         },
@@ -18756,7 +18759,7 @@
           "answer": [
             "B"
           ],
-          "textLen": 152
+          "textLen": 149
         },
         "mayuan:1jikao-ch2-s1-s-032": {
           "type": "single",
@@ -18960,6 +18963,7 @@
             "D"
           ],
           "answer": [
+            "A",
             "B",
             "C",
             "D"
@@ -18975,8 +18979,6 @@
             "D"
           ],
           "answer": [
-            "A",
-            "B",
             "C",
             "D"
           ],
@@ -19458,7 +19460,7 @@
             "D"
           ],
           "answer": [
-            "A"
+            "B"
           ],
           "textLen": 51
         },
@@ -19499,7 +19501,7 @@
           "answer": [
             "D"
           ],
-          "textLen": 86
+          "textLen": 84
         },
         "mayuan:1jikao-ch3-s1-s-005": {
           "type": "single",
@@ -19629,7 +19631,7 @@
           "answer": [
             "A"
           ],
-          "textLen": 116
+          "textLen": 113
         },
         "mayuan:1jikao-ch3-s1-s-015": {
           "type": "single",
@@ -19913,7 +19915,7 @@
             "D"
           ],
           "answer": [
-            "C"
+            "D"
           ],
           "textLen": 47
         },
@@ -20045,7 +20047,7 @@
           "answer": [
             "C"
           ],
-          "textLen": 131
+          "textLen": 130
         },
         "mayuan:1jikao-ch3-s1-s-047": {
           "type": "single",
@@ -20097,7 +20099,7 @@
           "answer": [
             "A"
           ],
-          "textLen": 73
+          "textLen": 75
         },
         "mayuan:1jikao-ch3-s1-s-051": {
           "type": "single",
@@ -20314,7 +20316,7 @@
             "D"
           ],
           "answer": [
-            "B"
+            "C"
           ],
           "textLen": 44
         },
@@ -20480,7 +20482,7 @@
             "C",
             "D"
           ],
-          "textLen": 107
+          "textLen": 106
         },
         "mayuan:1jikao-ch3-s3-m-010": {
           "type": "multiple",
@@ -24555,7 +24557,7 @@
             "C",
             "D"
           ],
-          "textLen": 146
+          "textLen": 139
         },
         "mayuan:curated-syn-006": {
           "type": "multiple",
