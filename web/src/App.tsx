@@ -1969,7 +1969,8 @@ function AppShell() {
             className="hidden h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 md:inline-flex dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
           >
             <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
-            <span>待初始化配置</span>
+            <span className="hidden xl:inline">待初始化配置</span>
+            <span className="xl:hidden">待配置</span>
           </button>
         )}
         <AccountPill

@@ -416,6 +416,15 @@ export interface AdminSiteSettingsResponse {
   legacyXigaiUrl?: string;
 }
 
+export interface AdminUserVaultUnlockDTO {
+  courseId: string;
+  passcodeId?: number;
+  codePreview?: string;
+  passcodeLabel?: string;
+  passcodeScope?: string;
+  unlockedAt: number;
+}
+
 export interface AdminUserDTO {
   id: number;
   username: string;
@@ -426,12 +435,118 @@ export interface AdminUserDTO {
   syncSeq: number;
   banned: boolean;
   createdAt: number;
+  vaultUnlocks?: AdminUserVaultUnlockDTO[];
+  cloudQuestionRecords?: number;
+  mockExamCount?: number;
+  lastSeenAt?: number;
+  activeSessions?: number;
+}
+
+export interface AdminUsersSummaryDTO {
+  totalUsers: number;
+  vaultUnlockedUsers: number;
+  bannedUsers: number;
 }
 
 export interface AdminUsersResponse {
   ok: true;
   total?: number;
+  summary?: AdminUsersSummaryDTO;
   users: AdminUserDTO[];
+}
+
+export interface AdminUserSessionDTO {
+  ipPrefix: string;
+  userAgent: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  active: boolean;
+}
+
+export interface AdminUserCourseStudyDTO {
+  courseId: string;
+  recordCount: number;
+  attemptedQuestions: number;
+  totalAttempts: number;
+  correctCount: number;
+  wrongCount: number;
+  accuracyPct: number;
+  masteredCount: number;
+  wrongBookCount: number;
+  bookmarkedCount: number;
+  mockExamCount: number;
+  avgExamScore?: number;
+  bestExamScore?: number;
+  customNoteCount: number;
+  lastStudyAt?: number;
+  snapshotUpdatedAt?: number;
+}
+
+export interface AdminUserRecentExamDTO {
+  examId: string;
+  courseId: string;
+  score: number;
+  createdAt: number;
+}
+
+export interface AdminUserDetailDTO {
+  user: {
+    id: number;
+    username: string;
+    displayName: string;
+    email?: string;
+    role: UserRole;
+    banned: boolean;
+    trustLevel: number;
+    syncSeq: number;
+    createdAt: number;
+    updatedAt: number;
+  };
+  activity: {
+    activeSessions: number;
+    totalSessions: number;
+    lastSeenAt?: number;
+    lastLoginAt?: number;
+    recentSessions: AdminUserSessionDTO[];
+  };
+  vaultUnlocks: AdminUserVaultUnlockDTO[];
+  study: {
+    totalCloudRecords: number;
+    attemptedQuestions: number;
+    totalAttempts: number;
+    correctCount: number;
+    wrongCount: number;
+    accuracyPct: number;
+    masteredCount: number;
+    wrongBookCount: number;
+    bookmarkedCount: number;
+    mockExamCount: number;
+    customNoteCount: number;
+    lastStudyAt?: number;
+    courses: AdminUserCourseStudyDTO[];
+    recentExams: AdminUserRecentExamDTO[];
+  };
+  community: {
+    pledgeAcceptedAt?: number;
+    abuseStrikes: number;
+    cooldownUntil?: number;
+    commentsApproved: number;
+    commentsPending: number;
+    commentsRejected: number;
+    commentLikesReceived: number;
+    errataSubmitted: number;
+    errataOpen: number;
+    errataPatched: number;
+    errataRejected: number;
+    errataVotesCast: number;
+    commentReportsFiled: number;
+  };
+}
+
+export interface AdminUserDetailResponse {
+  ok: true;
+  detail: AdminUserDetailDTO;
 }
 
 export interface AdminCourseStatDTO {

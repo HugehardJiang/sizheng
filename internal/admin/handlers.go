@@ -106,6 +106,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 	// Regular user management (NEVER role elevation!)
 	mux.Handle("GET /api/v1/admin/users", wrap(h.handleListUsers))
+	mux.Handle("GET /api/v1/admin/users/{id}/stats", wrap(h.handleUserStats))
 	mux.Handle("POST /api/v1/admin/users/{id}/ban", wrap(h.handleBanUser))
 	mux.Handle("POST /api/v1/admin/users/{id}/reset-password", wrap(h.handleResetUserPassword))
 }
@@ -494,22 +495,6 @@ func (h *Handler) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		_ = h.distCache.PublishEvent(ctx, "settings:reload")
 	}
 	h.handleGetSettings(w, r)
-}
-
-func (h *Handler) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
-	users, total, err := h.auth.AdminListUsers(r.Context(), q.Get("q"), limit, offset)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "读取用户列表失败")
-		return
-	}
-	httpx.WriteOK(w, map[string]any{
-		"ok":    true,
-		"total": total,
-		"users": users,
-	})
 }
 
 func (h *Handler) handleBanUser(w http.ResponseWriter, r *http.Request) {

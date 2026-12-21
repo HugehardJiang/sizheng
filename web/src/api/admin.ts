@@ -7,6 +7,7 @@ import type {
   AdminSiteSettingsDTO,
   AdminSiteSettingsResponse,
   AdminStatsResponse,
+  AdminUserDetailResponse,
   AdminUsersResponse,
   AdminVaultKeysImportResponse,
   AdminVaultKeysResponse,
@@ -272,6 +273,7 @@ export function updateAdminSettings(
 
 export interface AdminUsersQuery {
   q?: string;
+  filter?: 'all' | 'vault' | 'banned';
   limit?: number;
   offset?: number;
   signal?: AbortSignal;
@@ -280,12 +282,23 @@ export interface AdminUsersQuery {
 export function fetchAdminUsers(query: AdminUsersQuery = {}): Promise<AdminUsersResponse> {
   const params = new URLSearchParams();
   if (query.q) params.set('q', query.q);
+  if (query.filter && query.filter !== 'all') params.set('filter', query.filter);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.offset !== undefined) params.set('offset', String(query.offset));
   const qs = params.toString();
   return apiFetch<AdminUsersResponse>(`/api/v1/admin/users${qs ? `?${qs}` : ''}`, {
     method: 'GET',
     signal: query.signal,
+  });
+}
+
+export function fetchAdminUserDetail(
+  userId: number,
+  signal?: AbortSignal,
+): Promise<AdminUserDetailResponse> {
+  return apiFetch<AdminUserDetailResponse>(`/api/v1/admin/users/${userId}/stats`, {
+    method: 'GET',
+    signal,
   });
 }
 

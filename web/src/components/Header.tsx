@@ -162,10 +162,10 @@ export const Header: React.FC<HeaderProps> = React.memo(
             : '重设考期';
 
     return (
-      <header className="sticky top-0 z-30 border-b border-black/[0.13] bg-white/85 backdrop-blur-md dark:border-white/[0.14] dark:bg-zinc-950/85">
-        <div className="mx-auto flex h-12 max-w-[1380px] items-center justify-between gap-2 px-3 sm:px-6 md:h-14 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center">
+      <header className="sticky top-0 z-30 overflow-x-clip border-b border-black/[0.13] bg-white/85 backdrop-blur-md dark:border-white/[0.14] dark:bg-zinc-950/85">
+        <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5 md:h-14 xl:gap-3 xl:px-6">
           {/* Left: Logo + Compact Course Pill Switcher + Exam Countdown Pill */}
-          <div className="flex min-w-0 items-center gap-2 lg:justify-self-start">
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={handleLogoTap}
@@ -227,7 +227,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 onClick={() => setEditingDate(true)}
                 title="点击修改当前科目机考日期"
                 className={cn(
-                  'hidden shrink-0 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 tabular-nums transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 xl:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
+                  'hidden shrink-0 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 tabular-nums transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 md:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
                   FOCUS_RING,
                 )}
               >
@@ -236,31 +236,32 @@ export const Header: React.FC<HeaderProps> = React.memo(
             )}
           </div>
 
-          {/* Center (Desktop): BUI SmoothTabs Primary Navigation */}
-          <nav aria-label="主导航" className="hidden md:flex lg:justify-self-center">
+          {/* Center (Desktop >= 1280px): BUI SmoothTabs Primary Navigation */}
+          <nav aria-label="主导航" className="hidden xl:flex xl:shrink-0">
             <SmoothTabs
               items={navItems}
               value={activeTab}
               onChange={(id) => onTabChange(id as ActiveTab)}
               label="主导航"
+              tabClassName="px-2.5 py-1.5 text-xs min-[1440px]:px-3.5"
             />
           </nav>
 
           {/* Right: Mobile = Search + Account + Control Sheet | Desktop = full bar */}
-          <div className="flex shrink-0 items-center gap-1.5 lg:justify-self-end">
+          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={onOpenSearchModal}
               aria-label="全局搜题"
               title="全局搜题 (⌘K / Ctrl+K)"
               className={cn(
-                'inline-flex size-8 shrink-0 touch-manipulation items-center justify-center gap-2 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-0 text-xs text-zinc-600 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 md:w-auto md:px-2.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
+                'inline-flex size-8 shrink-0 touch-manipulation items-center justify-center gap-2 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-0 text-xs text-zinc-600 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 lg:w-auto lg:px-2.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
                 FOCUS_RING,
               )}
             >
               <Search aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="hidden md:inline">搜题</span>
-              <kbd className="bui-mono hidden shrink-0 rounded border border-zinc-200 bg-white px-1 py-0.2 text-[10px] font-medium text-zinc-500 md:inline-block dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400">
+              <span className="hidden lg:inline">搜题</span>
+              <kbd className="bui-mono hidden shrink-0 rounded border border-zinc-200 bg-white px-1 py-0.2 text-[10px] font-medium text-zinc-500 lg:inline-block dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400">
                 ⌘K
               </kbd>
             </button>
@@ -284,9 +285,9 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 )}
               >
                 <PanelRightOpen aria-hidden="true" className="size-4 shrink-0" />
-                <span className="hidden min-[1360px]:inline">学习雷达</span>
+                <span className="hidden min-[1440px]:inline">学习雷达</span>
                 {radarSessionAccuracy !== null && radarSessionAccuracy !== undefined && (
-                  <span className="hidden shrink-0 rounded-full bg-zinc-100 px-1.5 py-0.2 text-[10px] font-semibold text-[#5b7a4a] tabular-nums sm:inline dark:bg-zinc-900 dark:text-[#7fa36b]">
+                  <span className="hidden shrink-0 rounded-full bg-zinc-100 px-1.5 py-0.2 text-[10px] font-semibold text-[#5b7a4a] tabular-nums md:inline dark:bg-zinc-900 dark:text-[#7fa36b]">
                     {radarSessionAccuracy}%
                   </span>
                 )}
@@ -298,12 +299,12 @@ export const Header: React.FC<HeaderProps> = React.memo(
                 aria-label="备份与设置"
                 title="备份与笔记设置"
                 className={cn(
-                  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2 text-xs font-medium text-zinc-600 transition-colors duration-150 ease-out hover:bg-zinc-100 hover:text-zinc-950 sm:px-2.5 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-50',
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2 text-xs font-medium text-zinc-600 transition-colors duration-150 ease-out hover:bg-zinc-100 hover:text-zinc-950 min-[1440px]:px-2.5 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-50',
                   FOCUS_RING,
                 )}
               >
                 <Database aria-hidden="true" className="size-3.5 shrink-0" />
-                <span className="hidden min-[1360px]:inline">备份与设置</span>
+                <span className="hidden min-[1440px]:inline">备份与设置</span>
               </button>
             </div>
 
@@ -364,18 +365,18 @@ export const Header: React.FC<HeaderProps> = React.memo(
           </div>
         </div>
 
-        {/* Mobile Primary Navigation Row */}
+        {/* Mobile & Tablet/Half-Screen Primary Navigation Row (< 1280px) */}
         <nav
-          aria-label="移动端主导航"
-          className="flex justify-center border-t border-black/[0.06] px-2.5 py-1.5 md:hidden dark:border-white/[0.08]"
+          aria-label="主导航"
+          className="flex justify-center border-t border-black/[0.06] px-2.5 py-1.5 xl:hidden dark:border-white/[0.08]"
         >
           <SmoothTabs
             items={navItems}
             value={activeTab}
             onChange={(id) => onTabChange(id as ActiveTab)}
-            label="移动端主导航"
-            tablistClassName="w-full justify-between"
-            tabClassName="flex-1 justify-center gap-1 whitespace-nowrap px-1.5 py-1.5 text-[11px] sm:text-xs max-[380px]:[&_svg]:hidden"
+            label="主导航"
+            tablistClassName="w-full justify-between md:w-auto md:justify-center"
+            tabClassName="flex-1 justify-center gap-1 whitespace-nowrap px-1.5 py-1.5 text-[11px] sm:text-xs md:flex-none md:px-3.5 max-[380px]:[&_svg]:hidden"
           />
         </nav>
 

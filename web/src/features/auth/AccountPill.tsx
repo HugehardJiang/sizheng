@@ -85,7 +85,7 @@ export const AccountPill: React.FC<AccountPillProps> = React.memo(
               : `${displayLabel} · ${syncInfo.label}`
           }
           className={cn(
-            'inline-flex h-8 max-w-[148px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-800 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-50 sm:px-2.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900',
+            'inline-flex h-8 max-w-[112px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-800 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-50 sm:px-2.5 lg:max-w-[132px] min-[1440px]:max-w-[148px] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900',
             FOCUS_RING,
           )}
         >
@@ -109,12 +109,12 @@ export const AccountPill: React.FC<AccountPillProps> = React.memo(
             aria-label="打开管理后台"
             title="管理后台"
             className={cn(
-              'hidden h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-medium text-zinc-700 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 md:inline-flex md:px-2.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-50',
+              'hidden h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-0 text-xs font-medium text-zinc-700 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-950 md:inline-flex lg:w-auto lg:px-2.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-50',
               FOCUS_RING,
             )}
           >
             <Shield aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="hidden sm:inline">后台</span>
+            <span className="hidden lg:inline">后台</span>
           </button>
         )}
       </div>

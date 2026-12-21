@@ -1,17 +1,22 @@
 import {
   Ban,
+  BarChart3,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Globe,
   KeyRound,
   Loader2,
   RefreshCw,
   Save,
   Search,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   type AdminUserDTO,
+  type AdminUsersSummaryDTO,
   ApiError,
   fetchAdminSettings,
   fetchAdminUsers,
@@ -22,6 +27,19 @@ import {
 import { Badge, Button, EmptyState, InlineAlert } from '../../components/bui';
 import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
+import { AdminUserDetailView } from './AdminUserDetailView';
+
+const PAGE_SIZE = 30;
+
+const COURSE_SHORT: Record<string, string> = {
+  mayuan: '马原',
+  xigai: '习概',
+  shigang: '史纲',
+  maogai: '毛概',
+  sixiu: '思修',
+};
+
+type UserFilter = 'all' | 'vault' | 'banned';
 
 const INPUT_CLASS = cn(
   'h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 placeholder:text-zinc-400',
@@ -29,14 +47,30 @@ const INPUT_CLASS = cn(
   FOCUS_RING,
 );
 
+function formatRelative(ms?: number): string {
+  if (!ms || ms <= 0) return '从未活跃';
+  const diffSec = Math.floor((Date.now() - ms) / 1000);
+  if (diffSec < 60) return '刚刚活跃';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前活跃`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前活跃`;
+  if (diffSec < 86400 * 30) return `${Math.floor(diffSec / 86400)} 天前活跃`;
+  return `活跃于 ${new Date(ms).toLocaleDateString('zh-CN')}`;
+}
+
 export const AdminUsersTab: React.FC = () => {
   const [searchInput, setSearchInput] = useState('');
   const [queryText, setQueryText] = useState('');
+  const [filter, setFilter] = useState<UserFilter>('all');
+  const [page, setPage] = useState(0);
+
   const [users, setUsers] = useState<AdminUserDTO[]>([]);
+  const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState<AdminUsersSummaryDTO | null>(null);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [resetTargetId, setResetTargetId] = useState<number | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
 
@@ -58,13 +92,16 @@ export const AdminUsersTab: React.FC = () => {
     const controller = new AbortController();
     fetchAdminUsers({
       q: queryText || undefined,
-      limit: 50,
-      offset: 0,
+      filter,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
       signal: controller.signal,
     })
       .then((res) => {
         if (!controller.signal.aborted) {
           setUsers(res.users ?? []);
+          setTotal(res.total ?? (res.users?.length ?? 0));
+          if (res.summary) setSummary(res.summary);
           setError(null);
         }
       })
@@ -79,7 +116,7 @@ export const AdminUsersTab: React.FC = () => {
         }
       });
     return () => controller.abort();
-  }, [queryText, reloadNonce]);
+  }, [queryText, filter, page, reloadNonce]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -102,7 +139,17 @@ export const AdminUsersTab: React.FC = () => {
     try {
       const nextBanned = !u.banned;
       await setAdminUserBan(u.id, nextBanned);
-      setUsers((prev) => prev.map((item) => (item.id === u.id ? { ...item, banned: nextBanned } : item)));
+      setUsers((prev) =>
+        prev.map((item) => (item.id === u.id ? { ...item, banned: nextBanned } : item)),
+      );
+      setSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              bannedUsers: Math.max(0, prev.bannedUsers + (nextBanned ? 1 : -1)),
+            }
+          : prev,
+      );
       setNotice(
         nextBanned
           ? `已封禁用户 @${u.username}，其所有在线会话已立即失效。`
@@ -154,6 +201,32 @@ export const AdminUsersTab: React.FC = () => {
     }
   };
 
+  const handleSelectFilter = (next: UserFilter) => {
+    if (next === filter) return;
+    setLoadingUsers(true);
+    setFilter(next);
+    setPage(0);
+  };
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  if (selectedUserId !== null) {
+    return (
+      <AdminUserDetailView
+        userId={selectedUserId}
+        onBack={() => setSelectedUserId(null)}
+        onUserUpdated={(uid, patch) => {
+          if (patch.banned !== undefined) {
+            setUsers((prev) =>
+              prev.map((item) => (item.id === uid ? { ...item, banned: patch.banned! } : item)),
+            );
+            triggerReload();
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Explicit CLI-only privilege root security notice */}
@@ -191,10 +264,59 @@ export const AdminUsersTab: React.FC = () => {
 
       {/* User Management Section */}
       <div className="space-y-3">
+        {/* Filter Pill Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'all' as const, label: '全部用户', count: summary?.totalUsers },
+            { id: 'vault' as const, label: '已激活隐藏资料', count: summary?.vaultUnlockedUsers },
+            { id: 'banned' as const, label: '已封禁', count: summary?.bannedUsers },
+          ].map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleSelectFilter(tab.id)}
+                className={cn(
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
+                  active
+                    ? 'border-zinc-950 bg-zinc-950 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                    : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100',
+                  FOCUS_RING,
+                )}
+              >
+                {tab.id === 'vault' && <Sparkles aria-hidden="true" className="size-3" />}
+                <span>{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.2 text-[10px] tabular-nums',
+                      active
+                        ? 'bg-white/20 text-white dark:bg-zinc-950/15 dark:text-zinc-950'
+                        : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400',
+                    )}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {filter === 'vault' && (
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            仅展示在登录状态下使用冲刺口令激活隐藏资料的账号；未登录游客兑换仅计入口令使用次数。
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              setLoadingUsers(true);
+              setPage(0);
               setQueryText(searchInput.trim());
             }}
             className="flex items-center gap-1.5"
@@ -238,13 +360,28 @@ export const AdminUsersTab: React.FC = () => {
             <span>加载中…</span>
           </div>
         ) : users.length === 0 ? (
-          <EmptyState icon={Users} title="未找到匹配用户" />
+          <EmptyState
+            icon={Users}
+            title={filter === 'vault' ? '暂无已激活隐藏资料的账号' : '未找到匹配用户'}
+          />
         ) : (
           <div className="space-y-2">
             {users.map((u) => {
               const isRegularUser = u.role !== 'admin';
               const isBusy = busyUserId === u.id;
               const isResetting = resetTargetId === u.id;
+              const unlocks = u.vaultUnlocks ?? [];
+              const unlockSummary = unlocks
+                .map((item) => COURSE_SHORT[item.courseId] ?? item.courseId)
+                .join(' · ');
+              const unlockTooltip = unlocks
+                .map((item) => {
+                  const cname = COURSE_SHORT[item.courseId] ?? item.courseId;
+                  const lbl = item.passcodeLabel ? ` · ${item.passcodeLabel}` : '';
+                  const dt = new Date(item.unlockedAt).toLocaleString('zh-CN');
+                  return `${cname}${lbl} (${dt})`;
+                })
+                .join('\n');
 
               return (
                 <div
@@ -252,7 +389,7 @@ export const AdminUsersTab: React.FC = () => {
                   className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-950"
                 >
                   <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0 space-y-0.5">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-zinc-950 dark:text-zinc-50">
                           {u.displayName || u.username}
@@ -267,56 +404,81 @@ export const AdminUsersTab: React.FC = () => {
                             普通用户
                           </Badge>
                         )}
+                        {unlocks.length > 0 && (
+                          <Badge
+                            variant="success"
+                            size="sm"
+                            className="gap-1"
+                            title={unlockTooltip}
+                          >
+                            <Sparkles aria-hidden="true" className="size-2.5" />
+                            <span>隐藏资料: {unlockSummary}</span>
+                          </Badge>
+                        )}
                         {u.banned && (
                           <Badge variant="danger" size="sm">
                             已封禁
                           </Badge>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
                         <span>ID #{u.id}</span>
-                        <span>· 同步序号 {u.syncSeq}</span>
+                        <span>· 云端 {u.cloudQuestionRecords ?? 0} 题</span>
+                        <span>· 模考 {u.mockExamCount ?? 0} 次</span>
+                        <span>· {formatRelative(u.lastSeenAt)}</span>
                         {u.email && <span>· {u.email}</span>}
                         <span>· 注册于 {new Date(u.createdAt).toLocaleDateString('zh-CN')}</span>
                       </div>
                     </div>
 
-                    {isRegularUser && (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setResetTargetId(isResetting ? null : u.id);
-                            setResetPasswordValue('');
-                          }}
-                          className="gap-1"
-                        >
-                          <KeyRound aria-hidden="true" className="size-3" />
-                          <span>重置密码</span>
-                        </Button>
-                        <Button
-                          variant={u.banned ? 'outline' : 'destructive'}
-                          size="xs"
-                          disabled={isBusy}
-                          onClick={() => void handleToggleBan(u)}
-                          className="gap-1"
-                        >
-                          {u.banned ? (
-                            <>
-                              <CheckCircle2 aria-hidden="true" className="size-3" />
-                              <span>解封</span>
-                            </>
-                          ) : (
-                            <>
-                              <Ban aria-hidden="true" className="size-3" />
-                              <span>封禁</span>
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    )}
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setSelectedUserId(u.id)}
+                        className="gap-1"
+                      >
+                        <BarChart3 aria-hidden="true" className="size-3" />
+                        <span>详细统计</span>
+                      </Button>
+
+                      {isRegularUser && (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setResetTargetId(isResetting ? null : u.id);
+                              setResetPasswordValue('');
+                            }}
+                            className="gap-1"
+                          >
+                            <KeyRound aria-hidden="true" className="size-3" />
+                            <span>重置密码</span>
+                          </Button>
+                          <Button
+                            variant={u.banned ? 'outline' : 'destructive'}
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleBan(u)}
+                            className="gap-1"
+                          >
+                            {u.banned ? (
+                              <>
+                                <CheckCircle2 aria-hidden="true" className="size-3" />
+                                <span>解封</span>
+                              </>
+                            ) : (
+                              <>
+                                <Ban aria-hidden="true" className="size-3" />
+                                <span>封禁</span>
+                              </>
+                            )}
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {isRegularUser && isResetting && (
@@ -351,6 +513,43 @@ export const AdminUsersTab: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Pagination */}
+        {total > PAGE_SIZE && (
+          <div className="flex items-center justify-between gap-2 pt-1 text-xs text-zinc-500 tabular-nums">
+            <span>
+              共 {total} 位用户 · 第 {page + 1} / {totalPages} 页
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={page === 0 || loadingUsers}
+                onClick={() => {
+                  setLoadingUsers(true);
+                  setPage((p) => Math.max(0, p - 1));
+                }}
+                className="gap-1"
+              >
+                <ChevronLeft aria-hidden="true" className="size-3.5" />
+                <span>上一页</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={page + 1 >= totalPages || loadingUsers}
+                onClick={() => {
+                  setLoadingUsers(true);
+                  setPage((p) => p + 1);
+                }}
+                className="gap-1"
+              >
+                <span>下一页</span>
+                <ChevronRight aria-hidden="true" className="size-3.5" />
+              </Button>
+            </div>
           </div>
         )}
       </div>
