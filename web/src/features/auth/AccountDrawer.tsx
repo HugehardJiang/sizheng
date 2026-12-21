@@ -31,6 +31,7 @@ export interface AccountDrawerProps {
   lastSyncedAt?: number | null;
   pendingCount?: number;
   syncError?: string | null;
+  unreadReportCount?: number;
   onSyncNow?: () => void;
   onOpenLegacyImport?: () => void;
   onOpenMyReports?: () => void;
@@ -71,6 +72,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
   lastSyncedAt,
   pendingCount = 0,
   syncError,
+  unreadReportCount = 0,
   onSyncNow,
   onOpenLegacyImport,
   onOpenMyReports,
@@ -334,6 +336,11 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
                 <Flag aria-hidden="true" className="size-4 text-zinc-600 dark:text-zinc-400" />
                 <span>我的错题纠错记录</span>
               </span>
+              {unreadReportCount > 0 && (
+                <Badge variant="success" size="sm">
+                  {unreadReportCount} 条新进展
+                </Badge>
+              )}
             </button>
           )}
         </div>

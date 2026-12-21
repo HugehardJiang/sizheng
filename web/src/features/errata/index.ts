@@ -3,3 +3,4 @@ export { ErrataReportButton, type ErrataReportButtonProps } from './ErrataReport
 export { ErrataReportDialog, type ErrataReportDialogProps } from './ErrataReportDialog';
 export { MyReportsDrawer, type MyReportsDrawerProps } from './MyReportsDrawer';
 export { QuestionErrataSection, type QuestionErrataSectionProps } from './QuestionErrataSection';
+export { useMyErrataStatus, type MyErrataStatusState } from './useMyErrataStatus';

@@ -1,4 +1,4 @@
-import type { AdminReportGroupDTO } from '../../api';
+import type { AdminReportGroupDTO, QuestionPatchFields } from '../../api';
 import type { Question } from '../../types';
 import { ERRATA_CATEGORY_LABELS } from '../errata/constants';
 
@@ -23,9 +23,44 @@ const STATUS_LABELS: Record<string, string> = {
   duplicate: '重复工单',
 };
 
+export const AI_ERRATA_SCHEMA = 'sizheng.errata.decision.v1';
+
+export type AIErrataVerdict = 'patch' | 'reject' | 'hide';
+export type AIErrataConfidence = 'high' | 'medium' | 'low';
+
+export interface AIErrataDecision {
+  schema?: string;
+  questionId?: string;
+  verdict: AIErrataVerdict;
+  confidence: AIErrataConfidence;
+  summary: string;
+  adminReply: string;
+  fields: QuestionPatchFields;
+}
+
+export interface AIErrataDiffItem {
+  field: keyof QuestionPatchFields;
+  label: string;
+  before: string;
+  after: string;
+}
+
+export type ParseAIErrataResult =
+  | {
+      ok: true;
+      decision: AIErrataDecision;
+      diffs: AIErrataDiffItem[];
+      questionIdMismatch: boolean;
+      reportedQuestionId?: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
 /**
  * Generates a self-contained, anti-sycophantic, web-verification-first prompt
- * that an admin can paste into any AI model to independently judge an errata report.
+ * ending with a strict JSON decision block for one-click admin auto-processing.
  */
 export function buildErrataAnalysisPrompt(
   group: AdminReportGroupDTO,
@@ -109,7 +144,7 @@ export function buildErrataAnalysisPrompt(
         rep.weightedScore !== undefined
           ? `，净分 ${rep.weightedScore > 0 ? `+${rep.weightedScore}` : rep.weightedScore}`
           : '';
-      extras.push(`其他同学表态：赞成 ${agrees} / 反对 ${disagrees}${scoreStr}`);
+      extras.push(`其他同学表态：赞成 ${agrees} / 反对 ${disagreeStr(disagrees)}${scoreStr}`);
     }
     lines.push(`### 报错 #${idx + 1}（${extras.join(' | ')}）`);
     lines.push(`> ${rep.detail.replace(/\r?\n/g, '\n> ')}`);
@@ -125,11 +160,366 @@ export function buildErrataAnalysisPrompt(
   lines.push('- 列出你检索核实到的权威依据（教材/文件名称、核心原话与来源链接；若无联网能力请明确标注）。');
   lines.push('- 逐个选项分析为什么对或为什么错，并直接指出用户报错理由中的合理之处或误区所在。');
   lines.push('');
-  lines.push('### 三、可直接落地的后台处理方案');
-  lines.push('- 若**需要修改**：给出可直接粘贴到热补丁编辑器的准确内容（修改后的题干 / 选项 / 答案 / 解析，或建议是否软下架废题）。');
-  lines.push('- 若**无需修改（驳回）**：写一段简短、客气且有理有据的管理员回复文案，帮助该同学理解错在哪里。');
+  lines.push('### 三、给报错同学的回复文案');
+  lines.push('- 写一段简短、客气且有理有据的管理员回复（20-120 字），方便直接同步给提交反馈的同学。');
+  lines.push('');
+  lines.push('### 四、程序自动回填用 JSON（请务必放在回答最末尾，使用标准 ```json 代码块）');
+  lines.push('请严格按下方字段输出合法 JSON（不要写注释，不要使用中文引号）：');
+  lines.push('- `verdict` 仅限：`"patch"`（修正题目并发布热补丁）/ `"reject"`（原题无误，驳回工单）/ `"hide"`（废题/严重歧义，软下架）。');
+  lines.push('- `patch` 中**只填需要修改的字段**，未修改字段填 `null` 或省略；当 `verdict` 为 `"reject"` 时填 `null`；为 `"hide"` 时填 `{"hidden": true}`。');
+  lines.push('- 判断题 `answer` 使用 `["T"]`（对）或 `["F"]`（错）；单选/多选使用大写字母数组如 `["B"]`、`["A","C"]`。');
+  lines.push('```json');
+  lines.push(
+    JSON.stringify(
+      {
+        schema: AI_ERRATA_SCHEMA,
+        questionId: group.questionId,
+        verdict: 'patch | reject | hide',
+        confidence: 'high | medium | low',
+        summary: '一句话核心审校结论',
+        adminReply: '给报错同学看的一句清晰、客气且有理有据的处理回复',
+        patch: {
+          stem: null,
+          options: null,
+          answer: null,
+          explanation: null,
+          answerNote: null,
+          hidden: false,
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  lines.push('```');
 
   return lines.join('\n');
+}
+
+function disagreeStr(n: number): string {
+  return String(n);
+}
+
+function normalizeAnswerInput(raw: unknown, qType?: Question['type']): string[] | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  let tokens: string[];
+  if (Array.isArray(raw)) {
+    tokens = raw.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+  } else if (typeof raw === 'string') {
+    const cleaned = raw.trim().toUpperCase();
+    if (!cleaned) return undefined;
+    if (cleaned === '对' || cleaned === 'T' || cleaned === 'TRUE' || cleaned === '正确') {
+      return ['T'];
+    }
+    if (cleaned === '错' || cleaned === 'F' || cleaned === 'FALSE' || cleaned === '错误') {
+      return ['F'];
+    }
+    if (qType === 'judge') {
+      if (cleaned.startsWith('T') || cleaned.startsWith('对')) return ['T'];
+      if (cleaned.startsWith('F') || cleaned.startsWith('错')) return ['F'];
+    }
+    tokens = cleaned.replace(/[^A-Z]/g, '').split('');
+  } else {
+    return undefined;
+  }
+  const normalized = tokens
+    .map((t) => {
+      if (t === '对' || t === 'TRUE' || t === '正确') return 'T';
+      if (t === '错' || t === 'FALSE' || t === '错误') return 'F';
+      return t;
+    })
+    .filter((t) => /^[A-Z]+$/.test(t));
+  if (normalized.length === 0) return undefined;
+  return Array.from(new Set(normalized)).sort();
+}
+
+function formatAnswerStr(keys: string[], qType?: Question['type']): string {
+  if (qType === 'judge' && keys.length === 1) {
+    if (keys[0] === 'T') return '对';
+    if (keys[0] === 'F') return '错';
+  }
+  return keys.join('');
+}
+
+function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
+  const trimmed = candidate.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Attempt cleanup of smart quotes only if direct parse failed
+    const fixed = trimmed.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+    try {
+      const parsed = JSON.parse(fixed) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function extractDecisionObject(rawText: string): Record<string, unknown> | null {
+  // 1. Prefer fenced code blocks from end to start (AI places the final decision block at the end)
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  const fencedCandidates: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = fenceRegex.exec(rawText)) !== null) {
+    if (m[1]) fencedCandidates.push(m[1]);
+  }
+  for (let i = fencedCandidates.length - 1; i >= 0; i--) {
+    const obj = tryParseJsonObject(fencedCandidates[i]);
+    if (obj && ('verdict' in obj || obj.schema === AI_ERRATA_SCHEMA)) {
+      return obj;
+    }
+  }
+  for (let i = fencedCandidates.length - 1; i >= 0; i--) {
+    const obj = tryParseJsonObject(fencedCandidates[i]);
+    if (obj) return obj;
+  }
+
+  // 2. Try parsing the entire trimmed input as bare JSON
+  const direct = tryParseJsonObject(rawText);
+  if (direct) return direct;
+
+  // 3. Scan balanced {...} blocks from the end of rawText
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let endIdx = -1;
+  const candidates: string[] = [];
+
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === '{') {
+      if (depth === 0) endIdx = i;
+      depth++;
+    } else if (ch === '}' && depth > 0) {
+      depth--;
+      if (depth === 0 && endIdx >= 0) {
+        candidates.push(rawText.slice(endIdx, i + 1));
+        endIdx = -1;
+      }
+    }
+  }
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const obj = tryParseJsonObject(candidates[i]);
+    if (obj && ('verdict' in obj || obj.schema === AI_ERRATA_SCHEMA)) {
+      return obj;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses an AI's formatted response (full Markdown reply or standalone JSON block)
+ * into a validated, normalized admin decision ready for one-click execution.
+ */
+export function parseAIErrataDecision(
+  rawText: string,
+  expectedQuestionId: string,
+  baseQuestion?: Question,
+): ParseAIErrataResult {
+  if (!rawText.trim()) {
+    return { ok: false, error: '请粘贴 AI 返回的审校内容（支持整段回答或末尾 JSON 代码块）。' };
+  }
+
+  const obj = extractDecisionObject(rawText);
+  if (!obj) {
+    return {
+      ok: false,
+      error: '未找到合法的 JSON 决策块，请确认复制了 AI 回答末尾的 ```json ... ``` 内容。',
+    };
+  }
+
+  const rawVerdict = typeof obj.verdict === 'string' ? obj.verdict.trim().toLowerCase() : '';
+  if (rawVerdict !== 'patch' && rawVerdict !== 'reject' && rawVerdict !== 'hide') {
+    return {
+      ok: false,
+      error: `verdict 字段无效（收到 "${rawVerdict || '空'}"），仅支持 patch / reject / hide。`,
+    };
+  }
+  const verdict: AIErrataVerdict = rawVerdict;
+
+  const rawConf = typeof obj.confidence === 'string' ? obj.confidence.trim().toLowerCase() : '';
+  const confidence: AIErrataConfidence =
+    rawConf === 'high' || rawConf === 'low' ? rawConf : 'medium';
+
+  const summary = typeof obj.summary === 'string' ? obj.summary.trim() : '';
+  const adminReply = typeof obj.adminReply === 'string' ? obj.adminReply.trim() : '';
+  const reportedQID = typeof obj.questionId === 'string' ? obj.questionId.trim() : '';
+  const questionIdMismatch = Boolean(reportedQID && reportedQID !== expectedQuestionId);
+
+  const fields: QuestionPatchFields = {};
+  const diffs: AIErrataDiffItem[] = [];
+
+  if (verdict === 'hide') {
+    fields.hidden = true;
+    diffs.push({
+      field: 'hidden',
+      label: '题目状态',
+      before: '正常上架',
+      after: '软下架（学生端隐藏）',
+    });
+  } else if (verdict === 'patch') {
+    const rawPatch =
+      obj.patch && typeof obj.patch === 'object' && !Array.isArray(obj.patch)
+        ? (obj.patch as Record<string, unknown>)
+        : {};
+
+    if (rawPatch.hidden === true) {
+      fields.hidden = true;
+      diffs.push({
+        field: 'hidden',
+        label: '题目状态',
+        before: '正常上架',
+        after: '软下架（学生端隐藏）',
+      });
+    } else {
+      if (typeof rawPatch.stem === 'string' && rawPatch.stem.trim()) {
+        const nextStem = rawPatch.stem.trim();
+        if (!baseQuestion || nextStem !== baseQuestion.stem.trim()) {
+          fields.stem = nextStem;
+          diffs.push({
+            field: 'stem',
+            label: '题干',
+            before: baseQuestion?.stem ?? '（未知）',
+            after: nextStem,
+          });
+        }
+      }
+
+      if (Array.isArray(rawPatch.options) && rawPatch.options.length > 0) {
+        const cleanedOpts = rawPatch.options
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const o = item as Record<string, unknown>;
+            const key = typeof o.key === 'string' ? o.key.trim().toUpperCase() : '';
+            const text = typeof o.text === 'string' ? o.text.trim() : '';
+            if (!key || !text) return null;
+            return { key, text };
+          })
+          .filter((x): x is { key: string; text: string } => x !== null);
+
+        if (cleanedOpts.length > 0) {
+          const changed =
+            !baseQuestion ||
+            cleanedOpts.length !== baseQuestion.options.length ||
+            cleanedOpts.some(
+              (o, idx) =>
+                o.key !== baseQuestion.options[idx]?.key ||
+                o.text !== baseQuestion.options[idx]?.text,
+            );
+          if (changed) {
+            fields.options = cleanedOpts;
+            diffs.push({
+              field: 'options',
+              label: '选项',
+              before: baseQuestion
+                ? baseQuestion.options.map((o) => `${o.key}.${o.text}`).join(' / ')
+                : '（未知）',
+              after: cleanedOpts.map((o) => `${o.key}.${o.text}`).join(' / '),
+            });
+          }
+        }
+      }
+
+      const normAns = normalizeAnswerInput(rawPatch.answer, baseQuestion?.type);
+      if (normAns && normAns.length > 0) {
+        const prevAns = baseQuestion ? [...baseQuestion.answer].sort().join('') : '';
+        if (!baseQuestion || normAns.join('') !== prevAns) {
+          fields.answer = normAns;
+          fields.answerStr = formatAnswerStr(normAns, baseQuestion?.type);
+          diffs.push({
+            field: 'answer',
+            label: '参考答案',
+            before: baseQuestion?.answerStr ?? '（未知）',
+            after: fields.answerStr,
+          });
+        }
+      }
+
+      if (typeof rawPatch.explanation === 'string' && rawPatch.explanation.trim()) {
+        const nextExp = rawPatch.explanation.trim();
+        if (!baseQuestion || nextExp !== (baseQuestion.explanation ?? '').trim()) {
+          fields.explanation = nextExp;
+          diffs.push({
+            field: 'explanation',
+            label: '解析',
+            before: baseQuestion?.explanation?.trim() || '（空）',
+            after: nextExp,
+          });
+        }
+      }
+
+      if (typeof rawPatch.answerNote === 'string' && rawPatch.answerNote.trim()) {
+        const nextNote = rawPatch.answerNote.trim();
+        if (!baseQuestion || nextNote !== (baseQuestion.answerNote ?? '').trim()) {
+          fields.answerNote = nextNote;
+          diffs.push({
+            field: 'answerNote',
+            label: '备注',
+            before: baseQuestion?.answerNote?.trim() || '（空）',
+            after: nextNote,
+          });
+        }
+      }
+
+      if (typeof rawPatch.sectionId === 'string' && rawPatch.sectionId.trim()) {
+        const nextSec = rawPatch.sectionId.trim();
+        if (!baseQuestion || nextSec !== baseQuestion.sectionId) {
+          fields.sectionId = nextSec;
+          diffs.push({
+            field: 'sectionId',
+            label: '归属小节',
+            before: baseQuestion?.sectionId ?? '（未知）',
+            after: nextSec,
+          });
+        }
+      }
+    }
+
+    if (diffs.length === 0) {
+      return {
+        ok: false,
+        error: '解析成功，但 patch 中没有与原题不同的实际修改字段。若原题无误请让 AI 将 verdict 改为 "reject"。',
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    decision: {
+      schema: typeof obj.schema === 'string' ? obj.schema : undefined,
+      questionId: reportedQID || undefined,
+      verdict,
+      confidence,
+      summary: summary || (verdict === 'reject' ? 'AI 判定原题无误' : verdict === 'hide' ? 'AI 建议下架此题' : 'AI 建议发布热补丁'),
+      adminReply,
+      fields,
+    },
+    diffs,
+    questionIdMismatch,
+    reportedQuestionId: reportedQID || undefined,
+  };
 }
 
 /**

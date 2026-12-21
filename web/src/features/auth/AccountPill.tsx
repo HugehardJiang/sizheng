@@ -6,6 +6,7 @@ import { type CloudSyncStatus, useAuth } from './AuthContext';
 
 export interface AccountPillProps {
   syncStatus?: CloudSyncStatus;
+  unreadReportCount?: number;
   onOpenAuth: () => void;
   onOpenAccount: () => void;
   onOpenAdmin?: () => void;
@@ -22,7 +23,14 @@ const SYNC_DOT_STYLES: Record<CloudSyncStatus, { dot: string; label: string }> =
 };
 
 export const AccountPill: React.FC<AccountPillProps> = React.memo(
-  ({ syncStatus = 'idle', onOpenAuth, onOpenAccount, onOpenAdmin, className }) => {
+  ({
+    syncStatus = 'idle',
+    unreadReportCount = 0,
+    onOpenAuth,
+    onOpenAccount,
+    onOpenAdmin,
+    className,
+  }) => {
     const { user, loading, isAdmin } = useAuth();
 
     if (loading) {
@@ -66,10 +74,18 @@ export const AccountPill: React.FC<AccountPillProps> = React.memo(
         <button
           type="button"
           onClick={onOpenAccount}
-          aria-label={`账号 ${displayLabel}（${syncInfo.label}）`}
-          title={`${displayLabel} · ${syncInfo.label}`}
+          aria-label={
+            unreadReportCount > 0
+              ? `账号 ${displayLabel}（${syncInfo.label}，有 ${unreadReportCount} 条纠错新进展）`
+              : `账号 ${displayLabel}（${syncInfo.label}）`
+          }
+          title={
+            unreadReportCount > 0
+              ? `${displayLabel} · 你有 ${unreadReportCount} 条错题反馈已处理`
+              : `${displayLabel} · ${syncInfo.label}`
+          }
           className={cn(
-            'inline-flex h-8 max-w-[132px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-800 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-50 sm:px-2.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900',
+            'inline-flex h-8 max-w-[148px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-800 transition-colors duration-150 ease-out hover:border-zinc-300 hover:bg-zinc-50 sm:px-2.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-900',
             FOCUS_RING,
           )}
         >
@@ -79,6 +95,11 @@ export const AccountPill: React.FC<AccountPillProps> = React.memo(
           />
           <User aria-hidden="true" className="size-3.5 shrink-0 text-zinc-500 sm:hidden" />
           <span className="hidden truncate sm:inline">{displayLabel}</span>
+          {unreadReportCount > 0 && (
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-semibold text-white tabular-nums dark:bg-emerald-500 dark:text-zinc-950">
+              {unreadReportCount > 9 ? '9+' : unreadReportCount}
+            </span>
+          )}
         </button>
 
         {isAdmin && onOpenAdmin && (

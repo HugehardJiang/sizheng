@@ -246,4 +246,10 @@ func TestErrataAntiAbuseVotingAndWeightedDisputed(t *testing.T) {
 	if err != nil || hasPatch || len(list) != 1 || list[0].MyVote != "agree" || list[0].AgreeCount != 5 {
 		t.Fatalf("unexpected ListQuestionErrata: len=%d hasPatch=%v list=%+v err=%v", len(list), hasPatch, list, err)
 	}
+
+	// Verify ListMyReports includes peer vote counts so reporter sees community endorsement
+	myReps, err := svc.ListMyReports(ctx, reporter.ID)
+	if err != nil || len(myReps) != 1 || myReps[0].AgreeCount != 5 || myReps[0].WeightedScore < 3.0 {
+		t.Fatalf("expected ListMyReports to include AgreeCount=5, got list=%+v err=%v", myReps, err)
+	}
 }

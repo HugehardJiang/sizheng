@@ -936,13 +936,18 @@ func (s *Service) VoteReport(ctx context.Context, user auth.UserDTO, reportID in
 	}, nil
 }
 
-// ListMyReports returns reports submitted by userID.
+// ListMyReports returns reports submitted by userID along with peer agree/disagree counts.
 func (s *Service) ListMyReports(ctx context.Context, userID int64) ([]ReportDTO, error) {
 	rows, err := s.store.ReadDB.QueryContext(ctx, `
-		SELECT id, course_id, question_id, user_id, category, suggested_answer, detail, status, admin_reply, created_at_ms, resolved_at_ms
-		FROM question_reports
-		WHERE user_id = ?
-		ORDER BY created_at_ms DESC
+		SELECT r.id, r.course_id, r.question_id, r.user_id, r.category, r.suggested_answer, r.detail, r.status, r.admin_reply, r.created_at_ms, r.resolved_at_ms,
+		       COALESCE(SUM(CASE WHEN v.vote = 'agree' THEN 1 ELSE 0 END), 0) AS agree_cnt,
+		       COALESCE(SUM(CASE WHEN v.vote = 'disagree' THEN 1 ELSE 0 END), 0) AS disagree_cnt,
+		       COALESCE(SUM(CASE WHEN v.vote = 'agree' THEN v.weight WHEN v.vote = 'disagree' THEN -v.weight ELSE 0 END), 0) AS w_score
+		FROM question_reports r
+		LEFT JOIN errata_report_votes v ON v.report_id = r.id
+		WHERE r.user_id = ?
+		GROUP BY r.id, r.course_id, r.question_id, r.user_id, r.category, r.suggested_answer, r.detail, r.status, r.admin_reply, r.created_at_ms, r.resolved_at_ms
+		ORDER BY r.created_at_ms DESC
 		LIMIT 100
 	`, userID)
 	if err != nil {
@@ -954,13 +959,17 @@ func (s *Service) ListMyReports(ctx context.Context, userID int64) ([]ReportDTO,
 	for rows.Next() {
 		var r ReportDTO
 		var resAt sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.CourseID, &r.QuestionID, &r.UserID, &r.Category, &r.SuggestedAnswer, &r.Detail, &r.Status, &r.AdminReply, &r.CreatedAt, &resAt); err != nil {
+		if err := rows.Scan(
+			&r.ID, &r.CourseID, &r.QuestionID, &r.UserID, &r.Category, &r.SuggestedAnswer, &r.Detail, &r.Status, &r.AdminReply, &r.CreatedAt, &resAt,
+			&r.AgreeCount, &r.DisagreeCount, &r.WeightedScore,
+		); err != nil {
 			return nil, err
 		}
 		if resAt.Valid {
 			v := resAt.Int64
 			r.ResolvedAt = &v
 		}
+		r.WeightedScore = round2(r.WeightedScore)
 		out = append(out, r)
 	}
 	return out, rows.Err()

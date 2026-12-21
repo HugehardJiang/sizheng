@@ -9,6 +9,7 @@ export interface ErrataReportButtonProps {
   question: Question;
   onRequireAuth?: () => void;
   onSubmitted?: () => void;
+  onOpenMyReports?: () => void;
   className?: string;
 }
 
@@ -17,6 +18,7 @@ export const ErrataReportButton: React.FC<ErrataReportButtonProps> = ({
   question,
   onRequireAuth,
   onSubmitted,
+  onOpenMyReports,
   className,
 }) => {
   const [open, setOpen] = useState(false);
@@ -41,6 +43,7 @@ export const ErrataReportButton: React.FC<ErrataReportButtonProps> = ({
         question={question}
         onRequireAuth={onRequireAuth}
         onSubmitted={onSubmitted}
+        onOpenMyReports={onOpenMyReports}
       />
     </>
   );

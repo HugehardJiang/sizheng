@@ -70,7 +70,12 @@ import {
   useCloudDeltaSync,
 } from './features/auth';
 import { QuestionCommentsSection, useCommentCounts } from './features/comments';
-import { ErrataReportButton, MyReportsDrawer, QuestionErrataSection } from './features/errata';
+import {
+  ErrataReportButton,
+  MyReportsDrawer,
+  QuestionErrataSection,
+  useMyErrataStatus,
+} from './features/errata';
 import { useConfigureFocusTools } from './hooks/useFocusTools';
 import { EASE_OUT, prefersReducedMotion } from './lib/motion';
 import type {
@@ -217,6 +222,7 @@ function shouldAutoOpenAdmin(): boolean {
 function AppShell() {
   const { user, isAdmin, refreshUser } = useAuth();
   const syncState = useCloudDeltaSync();
+  const myErrata = useMyErrataStatus(user?.id ?? null);
 
   const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowSplashOnBoot());
   const [activeCourse, setActiveCourse] = useState<KnownCourseId>(() => getInitialCourse());
@@ -1797,13 +1803,49 @@ function AppShell() {
     openAuthDialog('login');
   }, [openAuthDialog]);
 
+  const handleJumpToErrataQuestion = useCallback(
+    async (courseId: CourseId, questionId: string) => {
+      if (isKnownCourseId(courseId) && courseId !== activeCourse) {
+        setActiveCourse(courseId);
+        saveActiveCourse(courseId);
+      }
+      let q = questionLookupByCourse[courseId]?.get(questionId);
+      if (!q) {
+        try {
+          const [{ bundle }, patches] = await Promise.all([
+            loadCourseBundle(courseId, manifestRef.current),
+            fetchCoursePatches(courseId),
+          ]);
+          setBundlesByCourse((prev) => ({ ...prev, [courseId]: bundle }));
+          setPatchesByCourse((prev) => ({ ...prev, [courseId]: patches }));
+          const patched = applyPatchesToBundle(bundle, patches);
+          q = patched.questions.find((item) => item.id === questionId);
+        } catch {
+          q = undefined;
+        }
+      }
+      if (!q) {
+        notify('未找到对应题目，可能已被管理员下架');
+        return;
+      }
+      setSearchDrill({
+        title: '纠错回看',
+        exitLabel: '返回学习',
+        questions: [q],
+      });
+    },
+    [activeCourse, questionLookupByCourse, notify],
+  );
+
   const renderFeedbackAction = useCallback(
     (question: Question) => (
       <ErrataReportButton
         courseId={activeCourse}
         question={question}
         onRequireAuth={handleRequireAuth}
+        onOpenMyReports={() => setMyReportsOpen(true)}
         onSubmitted={() => {
+          myErrata.refresh();
           notify('纠错反馈已提交，感谢你帮助完善题库！');
           void fetchCoursePatches(activeCourse, { force: true }).then((fresh) => {
             setPatchesByCourse((prev) => ({ ...prev, [activeCourse]: fresh }));
@@ -1811,7 +1853,7 @@ function AppShell() {
         }}
       />
     ),
-    [activeCourse, handleRequireAuth, notify],
+    [activeCourse, handleRequireAuth, myErrata, notify],
   );
 
   const renderFeedbackFooter = useCallback(
@@ -1824,6 +1866,7 @@ function AppShell() {
           isDisputed={Boolean(currentPatches.disputed[question.id])}
           onRequireAuth={handleRequireAuth}
           onReportSubmitted={() => {
+            myErrata.refresh();
             notify('纠错反馈已提交，感谢你帮助完善题库！');
             void fetchCoursePatches(activeCourse, { force: true }).then((fresh) => {
               setPatchesByCourse((prev) => ({ ...prev, [activeCourse]: fresh }));
@@ -1846,6 +1889,7 @@ function AppShell() {
       commentCounts.counts,
       commentCounts.adjustCount,
       handleRequireAuth,
+      myErrata,
       notify,
     ],
   );
@@ -1930,6 +1974,7 @@ function AppShell() {
         )}
         <AccountPill
           syncStatus={syncState.status}
+          unreadReportCount={myErrata.unreadReports.length}
           onOpenAuth={() => openAuthDialog('login')}
           onOpenAccount={() => setAccountDrawerOpen(true)}
           onOpenAdmin={isAdmin ? () => setAdminOpen(true) : undefined}
@@ -1944,6 +1989,7 @@ function AppShell() {
       handleOpenSetupModal,
       openAuthDialog,
       syncState.status,
+      myErrata.unreadReports.length,
       isAdmin,
     ],
   );
@@ -2000,6 +2046,36 @@ function AppShell() {
           />
 
           <main className="pb-12">
+            {user && !showSplash && !showSetupModal && myErrata.unreadReports.length > 0 && (
+              <div className="mx-auto max-w-6xl px-3 pt-3 sm:px-6">
+                <InlineAlert
+                  tone={myErrata.unreadAdoptedCount > 0 ? 'success' : 'info'}
+                  title={
+                    myErrata.unreadAdoptedCount > 0
+                      ? `你的 ${myErrata.unreadAdoptedCount} 条错题反馈已被采纳并全网热修`
+                      : `你的 ${myErrata.unreadReports.length} 条错题反馈已有处理结果`
+                  }
+                  description={
+                    myErrata.unreadAdoptedCount > 0
+                      ? '感谢你为全站同学排雷！点击查看管理员回复，或一键重刷已修正的题目。'
+                      : '管理员已完成核查并留下说明回复，点击即可查看详情。'
+                  }
+                  onDismiss={myErrata.markAllSeen}
+                  action={
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setMyReportsOpen(true);
+                      }}
+                    >
+                      {myErrata.unreadAdoptedCount > 0 ? '查看处理结果' : '查看回复'}
+                    </Button>
+                  }
+                  className="p-3"
+                />
+              </div>
+            )}
             {!patchedBundle ? (
               <div className="mx-auto max-w-md px-4 py-20">
                 {bundleError ? (
@@ -2301,6 +2377,7 @@ function AppShell() {
           lastSyncedAt={syncState.lastSyncedAt}
           pendingCount={syncState.pendingCount}
           syncError={syncState.error}
+          unreadReportCount={myErrata.unreadReports.length}
           onSyncNow={() => void syncState.syncNow()}
           onOpenLegacyImport={() => {
             setAccountDrawerOpen(false);
@@ -2336,7 +2413,14 @@ function AppShell() {
           }}
         />
 
-        <MyReportsDrawer open={myReportsOpen} onClose={() => setMyReportsOpen(false)} />
+        <MyReportsDrawer
+          open={myReportsOpen}
+          onClose={() => setMyReportsOpen(false)}
+          unreadIds={myErrata.unreadIds}
+          getQuestionById={getQuestionById}
+          onJumpToQuestion={(cid, qid) => void handleJumpToErrataQuestion(cid, qid)}
+          onViewed={myErrata.markAllSeen}
+        />
 
         {showSetupModal && (
           <Suspense fallback={null}>

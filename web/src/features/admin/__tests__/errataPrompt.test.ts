@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AdminReportGroupDTO } from '../../../api';
 import type { Question } from '../../../types';
-import { buildErrataAnalysisPrompt } from '../errataPrompt';
+import {
+  AI_ERRATA_SCHEMA,
+  buildErrataAnalysisPrompt,
+  parseAIErrataDecision,
+} from '../errataPrompt';
 
 const sampleQuestion: Question = {
   id: 'mayuan:q-42',
@@ -65,7 +69,7 @@ const sampleGroup: AdminReportGroupDTO = {
 };
 
 describe('buildErrataAnalysisPrompt', () => {
-  it('includes anti-sycophancy, active web-search guidance, question data, and report stats', () => {
+  it('includes anti-sycophancy, web-search rules, question data, report stats, and JSON schema', () => {
     const prompt = buildErrataAnalysisPrompt(sampleGroup, sampleQuestion);
 
     expect(prompt).toContain('保持独立主见，严禁迎合');
@@ -78,6 +82,8 @@ describe('buildErrataAnalysisPrompt', () => {
     expect(prompt).toContain('我觉得逻辑证明也很重要，应该选 A。');
     expect(prompt).toContain('赞成 3 / 反对 1');
     expect(prompt).toContain('同学乙');
+    expect(prompt).toContain(AI_ERRATA_SCHEMA);
+    expect(prompt).toContain('```json');
   });
 
   it('gracefully handles missing local question metadata', () => {
@@ -86,5 +92,94 @@ describe('buildErrataAnalysisPrompt', () => {
     expect(prompt).toContain('mayuan:q-42');
     expect(prompt).toContain('尚未加载到该题原文');
     expect(prompt).toContain('主动联网搜索与权威考证');
+  });
+});
+
+describe('parseAIErrataDecision', () => {
+  it('extracts fenced JSON from a full Markdown AI response and strips unchanged fields', () => {
+    const reply = `
+### 一、最终裁定
+【答案无误，但解析可优化】
+
+### 四、JSON
+\`\`\`json
+{
+  "schema": "sizheng.errata.decision.v1",
+  "questionId": "mayuan:q-42",
+  "verdict": "patch",
+  "confidence": "high",
+  "summary": "答案 B 正确，补充逻辑证明作为补充手段的解析",
+  "adminReply": "答案 B 正确，已补充逻辑证明与实践检验的区别说明，感谢反馈！",
+  "patch": {
+    "stem": "检验真理的唯一标准是（ ）。",
+    "answer": "B",
+    "explanation": "实践是检验真理的唯一标准，逻辑证明只能作为补充手段。"
+  }
+}
+\`\`\`
+`;
+    const res = parseAIErrataDecision(reply, 'mayuan:q-42', sampleQuestion);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.questionIdMismatch).toBe(false);
+    expect(res.decision.verdict).toBe('patch');
+    expect(res.decision.fields.stem).toBeUndefined();
+    expect(res.decision.fields.answer).toBeUndefined();
+    expect(res.decision.fields.explanation).toBe('实践是检验真理的唯一标准，逻辑证明只能作为补充手段。');
+    expect(res.diffs).toHaveLength(1);
+    expect(res.diffs[0].field).toBe('explanation');
+  });
+
+  it('supports reject and hide verdicts and detects questionId mismatch', () => {
+    const rejectRes = parseAIErrataDecision(
+      JSON.stringify({
+        questionId: 'mayuan:q-999',
+        verdict: 'reject',
+        confidence: 'high',
+        summary: '用户混淆了概念，原题正确',
+        adminReply: '感谢反馈！根据2023版教材，实践是唯一标准，原题答案 B 正确。',
+        patch: null,
+      }),
+      'mayuan:q-42',
+      sampleQuestion,
+    );
+    expect(rejectRes.ok).toBe(true);
+    if (rejectRes.ok) {
+      expect(rejectRes.decision.verdict).toBe('reject');
+      expect(rejectRes.questionIdMismatch).toBe(true);
+      expect(rejectRes.reportedQuestionId).toBe('mayuan:q-999');
+    }
+
+    const hideRes = parseAIErrataDecision(
+      JSON.stringify({
+        questionId: 'mayuan:q-42',
+        verdict: 'hide',
+        confidence: 'medium',
+        summary: '题干缺失关键限定词',
+        adminReply: '已核实该题存在严重歧义，已先行下架。',
+      }),
+      'mayuan:q-42',
+      sampleQuestion,
+    );
+    expect(hideRes.ok).toBe(true);
+    if (hideRes.ok) {
+      expect(hideRes.decision.fields.hidden).toBe(true);
+    }
+  });
+
+  it('returns clear errors on malformed JSON or empty patch diffs', () => {
+    expect(parseAIErrataDecision('没有 JSON 的回复', 'mayuan:q-42', sampleQuestion).ok).toBe(false);
+    expect(
+      parseAIErrataDecision(
+        JSON.stringify({
+          questionId: 'mayuan:q-42',
+          verdict: 'patch',
+          summary: '无修改',
+          patch: { answer: ['B'] },
+        }),
+        'mayuan:q-42',
+        sampleQuestion,
+      ).ok,
+    ).toBe(false);
   });
 });

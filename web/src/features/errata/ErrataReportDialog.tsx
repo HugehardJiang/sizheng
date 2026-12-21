@@ -23,6 +23,7 @@ export interface ErrataReportDialogProps {
   question: Question;
   onRequireAuth?: () => void;
   onSubmitted?: () => void;
+  onOpenMyReports?: () => void;
 }
 
 interface ErrataReportBodyProps {
@@ -94,8 +95,8 @@ const ErrataReportFormBody: React.FC<ErrataReportBodyProps> = ({
     return (
       <InlineAlert
         tone="success"
-        title="纠错反馈已提交"
-        description="感谢你的贡献！管理员核实采纳后将立即全网热更新本题，你可以在「账号 → 我的错题纠错记录」中随时追踪采纳状态。"
+        title="纠错反馈已提交，感谢你为全站排雷"
+        description="管理员核实处理完成后，将在首页顶部主动通知你，并在采纳后立即全网热更新本题。你也可以随时在「我的错题纠错记录」追踪进度。"
       />
     );
   }
@@ -231,6 +232,7 @@ export const ErrataReportDialog: React.FC<ErrataReportDialogProps> = ({
   question,
   onRequireAuth,
   onSubmitted,
+  onOpenMyReports,
 }) => {
   const { authenticated } = useAuth();
   const [submitting, setSubmitting] = useState(false);
@@ -334,7 +336,19 @@ export const ErrataReportDialog: React.FC<ErrataReportDialogProps> = ({
       description="管理员审核采纳后将生成热补丁，无需发版即可全网即时更正。"
       footer={
         submitted ? (
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-2">
+            {onOpenMyReports && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  handleClose();
+                  onOpenMyReports();
+                }}
+              >
+                查看我的纠错进度
+              </Button>
+            )}
             <Button size="sm" onClick={handleClose}>
               好的
             </Button>

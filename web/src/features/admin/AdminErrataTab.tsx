@@ -10,7 +10,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   type AdminPatchItemDTO,
   type AdminReportGroupDTO,
@@ -25,6 +25,7 @@ import {
 import {
   Badge,
   Button,
+  Dialog,
   EmptyState,
   HoldButton,
   InlineAlert,
@@ -34,7 +35,11 @@ import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 import type { CourseId, Question } from '../../types';
 import { ERRATA_CATEGORY_LABELS } from '../errata/constants';
-import { buildErrataAnalysisPrompt, copyTextToClipboard } from './errataPrompt';
+import {
+  buildErrataAnalysisPrompt,
+  copyTextToClipboard,
+  parseAIErrataDecision,
+} from './errataPrompt';
 
 export interface AdminErrataTabProps {
   getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
@@ -120,23 +125,128 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
   const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
   const [previewPromptKey, setPreviewPromptKey] = useState<string | null>(null);
 
+  // Auto-popup AI decision paste & apply modal state
+  const [aiDialogGroup, setAiDialogGroup] = useState<AdminReportGroupDTO | null>(null);
+  const [aiPasteText, setAiPasteText] = useState('');
+  const [aiCopiedOK, setAiCopiedOK] = useState(false);
+  const [aiShowPrompt, setAiShowPrompt] = useState(false);
+  const [aiApplying, setAiApplying] = useState(false);
+  const [aiDialogError, setAiDialogError] = useState<string | null>(null);
+
+  const aiBaseQuestion = aiDialogGroup
+    ? getQuestionById?.(aiDialogGroup.courseId, aiDialogGroup.questionId)
+    : undefined;
+
+  const aiParseResult = useMemo(() => {
+    if (!aiDialogGroup || !aiPasteText.trim()) return null;
+    return parseAIErrataDecision(aiPasteText, aiDialogGroup.questionId, aiBaseQuestion);
+  }, [aiDialogGroup, aiPasteText, aiBaseQuestion]);
+
   const handleCopyAIPrompt = async (group: AdminReportGroupDTO) => {
     const key = `${group.courseId}::${group.questionId}`;
     const base = getQuestionById?.(group.courseId, group.questionId);
     const promptText = buildErrataAnalysisPrompt(group, base);
     const ok = await copyTextToClipboard(promptText);
+    setAiDialogGroup(group);
+    setAiPasteText('');
+    setAiDialogError(null);
+    setAiCopiedOK(ok);
+    setAiShowPrompt(!ok);
     if (ok) {
       setCopiedPromptKey(key);
       setError(null);
-      setNotice(`已复制 ${group.questionId} 的 AI 考证 Prompt，可直接粘贴给任意 AI 联网核查。`);
       window.setTimeout(() => {
         setCopiedPromptKey((cur) => (cur === key ? null : cur));
       }, 2500);
-    } else {
-      setExpandedKey(key);
-      setPreviewPromptKey(key);
-      setError('当前浏览器限制了自动剪贴板写入，已为你展开 Prompt 预览框，请手动全选复制。');
     }
+  };
+
+  const handleReCopyInDialog = async () => {
+    if (!aiDialogGroup) return;
+    const promptText = buildErrataAnalysisPrompt(aiDialogGroup, aiBaseQuestion);
+    const ok = await copyTextToClipboard(promptText);
+    setAiCopiedOK(ok);
+    if (!ok) {
+      setAiShowPrompt(true);
+      setAiDialogError('当前浏览器限制了自动剪贴板写入，请在下方 Prompt 框手动全选复制。');
+    } else {
+      setAiDialogError(null);
+    }
+  };
+
+  const handleApplyAIDecision = async () => {
+    if (!aiDialogGroup || !aiParseResult || !aiParseResult.ok) return;
+    const { decision } = aiParseResult;
+    setAiApplying(true);
+    setAiDialogError(null);
+    setError(null);
+    setNotice(null);
+
+    try {
+      if (decision.verdict === 'reject') {
+        const openReports = aiDialogGroup.reports.filter((r) => r.status === 'open');
+        const reply = decision.adminReply || '经核实，原题及参考答案表述无误，感谢你的认真反馈！';
+        for (const rep of openReports) {
+          await resolveAdminReport(rep.id, {
+            status: 'rejected',
+            adminReply: reply,
+          });
+        }
+        setNotice(
+          `已按 AI 核查结论驳回 ${aiDialogGroup.questionId} 的 ${openReports.length || 1} 条待核实工单并回复用户。`,
+        );
+      } else {
+        const reply =
+          decision.adminReply ||
+          (decision.verdict === 'hide'
+            ? '感谢反馈！经核实该题存在严重歧义，已先行下架隐藏。'
+            : '感谢反馈！已核实并发布热补丁修正，全网实时生效。');
+        const res = await publishAdminPatch({
+          courseId: aiDialogGroup.courseId,
+          questionId: aiDialogGroup.questionId,
+          fields: decision.fields,
+          sourceReportId: aiDialogGroup.reports[0]?.id,
+          resolveOpenReports: true,
+          adminReply: reply,
+        });
+        await onPatchesChanged?.(aiDialogGroup.courseId);
+        setNotice(
+          `已按 AI 结论自动处理 ${aiDialogGroup.questionId}（补丁版本 v${res.patchVersion}），并同步结单回复用户！`,
+        );
+      }
+      setAiDialogGroup(null);
+      setAiPasteText('');
+      triggerReload();
+    } catch (err) {
+      setAiDialogError(err instanceof ApiError ? err.message : '自动处理失败，请重试');
+    } finally {
+      setAiApplying(false);
+    }
+  };
+
+  const handleLoadAIDecisionIntoEditor = () => {
+    if (!aiDialogGroup || !aiParseResult || !aiParseResult.ok) return;
+    const key = `${aiDialogGroup.courseId}::${aiDialogGroup.questionId}`;
+    const base = aiBaseQuestion;
+    const currentDraft = buildInitialDraft(aiDialogGroup, base);
+    const f = aiParseResult.decision.fields;
+    setDrafts((prev) => ({
+      ...prev,
+      [key]: {
+        stem: f.stem ?? currentDraft.stem,
+        options: f.options ? f.options.map((o) => ({ ...o })) : currentDraft.options,
+        answerInput: f.answer ? f.answer.join('') : currentDraft.answerInput,
+        explanation: f.explanation ?? currentDraft.explanation,
+        answerNote: f.answerNote ?? currentDraft.answerNote,
+        sectionId: f.sectionId ?? currentDraft.sectionId,
+        hidden: Boolean(f.hidden),
+        adminReply: aiParseResult.decision.adminReply || currentDraft.adminReply,
+      },
+    }));
+    setExpandedKey(key);
+    setAiDialogGroup(null);
+    setAiPasteText('');
+    setNotice('已将 AI 建议修改填入热补丁编辑器，微调后点击发布即可。');
   };
 
   const triggerReload = useCallback(() => {
@@ -849,6 +959,221 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
           ))}
         </div>
       )}
+
+      {/* Auto-popup AI errata decision paste & apply modal */}
+      <Dialog
+        open={Boolean(aiDialogGroup)}
+        onClose={() => {
+          if (aiApplying) return;
+          setAiDialogGroup(null);
+          setAiPasteText('');
+          setAiDialogError(null);
+        }}
+        size="lg"
+        title={
+          <span className="flex items-center gap-2">
+            <Sparkles aria-hidden="true" className="size-4 text-zinc-700 dark:text-zinc-300" />
+            <span>AI 考证结果自动处理</span>
+            {aiDialogGroup && (
+              <Badge variant="outline" size="sm" className="bui-mono">
+                {aiDialogGroup.questionId}
+              </Badge>
+            )}
+          </span>
+        }
+        description="把剪贴板里的 Prompt 发给任意支持联网搜索的 AI，再将 AI 的完整回答（或末尾 JSON）粘贴到下方即可自动解析并一键结单。"
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={aiApplying}
+              onClick={() => {
+                setAiDialogGroup(null);
+                setAiPasteText('');
+                setAiDialogError(null);
+              }}
+            >
+              取消
+            </Button>
+            {aiParseResult?.ok && aiParseResult.decision.verdict !== 'reject' && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={aiApplying}
+                onClick={handleLoadAIDecisionIntoEditor}
+              >
+                填入编辑器微调
+              </Button>
+            )}
+            {aiParseResult?.ok && (
+              <Button
+                size="sm"
+                disabled={aiApplying}
+                onClick={() => void handleApplyAIDecision()}
+                className="gap-1.5"
+              >
+                {aiApplying ? (
+                  <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                ) : aiParseResult.decision.verdict === 'reject' ? (
+                  <XCircle aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                )}
+                <span>
+                  {aiParseResult.decision.verdict === 'reject'
+                    ? '一键驳回待核实工单并回复'
+                    : aiParseResult.decision.verdict === 'hide'
+                      ? '一键下架废题并结单'
+                      : '一键发布热补丁并结单'}
+                </span>
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {aiDialogGroup && (
+          <div className="space-y-3.5 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
+              <span>
+                {aiCopiedOK
+                  ? `已复制 ${aiDialogGroup.questionId} 的 AI 考证 Prompt（含末尾 JSON 协议）。`
+                  : '浏览器限制了自动复制，请点右侧按钮或展开原文手动复制。'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => setAiShowPrompt((v) => !v)}
+                >
+                  {aiShowPrompt ? '隐藏 Prompt' : '查看 Prompt 原文'}
+                </Button>
+                <Button variant="outline" size="xs" onClick={() => void handleReCopyInDialog()}>
+                  重新复制 Prompt
+                </Button>
+              </div>
+            </div>
+
+            {aiShowPrompt && (
+              <textarea
+                readOnly
+                rows={7}
+                value={buildErrataAnalysisPrompt(aiDialogGroup, aiBaseQuestion)}
+                onFocus={(e) => e.currentTarget.select()}
+                className={cn(
+                  INPUT_CLASS,
+                  'bui-mono bg-zinc-50 text-[11px] leading-relaxed dark:bg-zinc-900/80',
+                )}
+              />
+            )}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="sizheng-ai-paste-box"
+                className="block text-xs font-medium text-zinc-800 dark:text-zinc-200"
+              >
+                粘贴 AI 反馈（支持整段 Markdown 回复或末尾 ```json 代码块）
+              </label>
+              <textarea
+                id="sizheng-ai-paste-box"
+                autoFocus
+                rows={6}
+                value={aiPasteText}
+                onChange={(e) => {
+                  setAiPasteText(e.target.value);
+                  setAiDialogError(null);
+                }}
+                placeholder={'将 AI 返回的内容直接 Ctrl+V 粘贴到这里，系统会自动识别 verdict、修改字段与管理员回复…'}
+                className={cn(INPUT_CLASS, 'bui-mono text-[11px] leading-relaxed')}
+              />
+            </div>
+
+            {aiDialogError && (
+              <InlineAlert
+                tone="danger"
+                description={aiDialogError}
+                onDismiss={() => setAiDialogError(null)}
+                className="p-3"
+              />
+            )}
+
+            {aiPasteText.trim() && aiParseResult && !aiParseResult.ok && (
+              <InlineAlert tone="warning" description={aiParseResult.error} className="p-3" />
+            )}
+
+            {aiParseResult?.ok && (
+              <div className="space-y-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-900/50">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge
+                    variant={
+                      aiParseResult.decision.verdict === 'patch'
+                        ? 'success'
+                        : aiParseResult.decision.verdict === 'hide'
+                          ? 'danger'
+                          : 'warning'
+                    }
+                    size="sm"
+                  >
+                    {aiParseResult.decision.verdict === 'patch'
+                      ? '发布热补丁并结单'
+                      : aiParseResult.decision.verdict === 'hide'
+                        ? '软下架此废题'
+                        : '驳回本组待核实工单'}
+                  </Badge>
+                  <Badge variant="outline" size="sm">
+                    置信度：
+                    {aiParseResult.decision.confidence === 'high'
+                      ? '高'
+                      : aiParseResult.decision.confidence === 'low'
+                        ? '低'
+                        : '中'}
+                  </Badge>
+                  <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                    {aiParseResult.decision.summary}
+                  </span>
+                </div>
+
+                {aiParseResult.questionIdMismatch && (
+                  <InlineAlert
+                    tone="warning"
+                    description={`注意：AI 返回的 questionId（${aiParseResult.reportedQuestionId}）与当前工单（${aiDialogGroup.questionId}）不一致，请确认没有贴错题！`}
+                    className="p-2.5"
+                  />
+                )}
+
+                {aiParseResult.diffs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      将应用的修改（{aiParseResult.diffs.length} 项）
+                    </div>
+                    {aiParseResult.diffs.map((d) => (
+                      <div
+                        key={d.field}
+                        className="rounded-lg border border-zinc-200/80 bg-white p-2 text-[11px] leading-relaxed dark:border-zinc-800 dark:bg-zinc-950"
+                      >
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+                          {d.label}
+                        </div>
+                        <div className="text-zinc-400 line-through">{d.before}</div>
+                        <div className="text-emerald-700 dark:text-emerald-300">{d.after}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {aiParseResult.decision.adminReply && (
+                  <div className="rounded-lg border border-zinc-200/80 bg-white px-2.5 py-2 text-[11px] text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      将发送给同学的回复：
+                    </span>
+                    {aiParseResult.decision.adminReply}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 };
