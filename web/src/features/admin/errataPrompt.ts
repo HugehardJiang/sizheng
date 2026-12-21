@@ -167,6 +167,7 @@ export function buildErrataAnalysisPrompt(
   lines.push('请严格按下方字段输出合法 JSON（不要写注释，不要使用中文引号）：');
   lines.push('- `verdict` 仅限：`"patch"`（修正题目并发布热补丁）/ `"reject"`（原题无误，驳回工单）/ `"hide"`（废题/严重歧义，软下架）。');
   lines.push('- `patch` 中**只填需要修改的字段**，未修改字段填 `null` 或省略；当 `verdict` 为 `"reject"` 时填 `null`；为 `"hide"` 时填 `{"hidden": true}`。');
+  lines.push('- 如需修改 `options`，使用数组 `[{"key":"A","text":"..."},{"key":"C","text":"..."}]` 或键值对象 `{"C":"修改后的文本"}` 均可（支持只填变动选项）。');
   lines.push('- 判断题 `answer` 使用 `["T"]`（对）或 `["F"]`（错）；单选/多选使用大写字母数组如 `["B"]`、`["A","C"]`。');
   lines.push('```json');
   lines.push(
@@ -231,6 +232,73 @@ function normalizeAnswerInput(raw: unknown, qType?: Question['type']): string[] 
     .filter((t) => /^[A-Z]+$/.test(t));
   if (normalized.length === 0) return undefined;
   return Array.from(new Set(normalized)).sort();
+}
+
+function normalizeOptionsInput(
+  rawOptions: unknown,
+  baseQuestion?: Question,
+): Array<{ key: string; text: string }> | undefined {
+  if (!rawOptions || typeof rawOptions !== 'object') return undefined;
+
+  const updates: Array<{ key: string; text: string }> = [];
+
+  if (Array.isArray(rawOptions)) {
+    for (const item of rawOptions) {
+      if (typeof item === 'string') {
+        const m = item.trim().match(/^([A-Za-z]|对|错|T|F)\s*[.、:：\s]\s*(.+)$/s);
+        if (m) {
+          let key = m[1].toUpperCase();
+          if (key === '对') key = 'T';
+          if (key === '错') key = 'F';
+          const text = m[2].trim();
+          if (text) updates.push({ key, text });
+        }
+        continue;
+      }
+      if (!item || typeof item !== 'object') continue;
+      const o = item as Record<string, unknown>;
+      const key = typeof o.key === 'string' ? o.key.trim().toUpperCase() : '';
+      const text = typeof o.text === 'string' ? o.text.trim() : '';
+      if (key && text) {
+        updates.push({ key, text });
+      }
+    }
+  } else {
+    // Plain key-value map: { "A": "...", "C": "古为今用，洋为中用" }
+    for (const [rawKey, rawVal] of Object.entries(rawOptions as Record<string, unknown>)) {
+      let key = rawKey.trim().toUpperCase();
+      if (key === '对') key = 'T';
+      if (key === '错') key = 'F';
+      if (typeof rawVal !== 'string') continue;
+      const text = rawVal.trim();
+      if (key && text) {
+        updates.push({ key, text });
+      }
+    }
+  }
+
+  if (updates.length === 0) return undefined;
+
+  // Merge updates onto baseQuestion.options when present so partial option patches preserve other options & order.
+  if (baseQuestion && baseQuestion.options.length > 0) {
+    const updateMap = new Map<string, string>();
+    for (const u of updates) {
+      updateMap.set(u.key, u.text);
+    }
+    const merged = baseQuestion.options.map((opt) => {
+      const k = opt.key.toUpperCase();
+      return updateMap.has(k) ? { key: opt.key, text: updateMap.get(k)! } : { ...opt };
+    });
+    const existingKeys = new Set(baseQuestion.options.map((o) => o.key.toUpperCase()));
+    for (const u of updates) {
+      if (!existingKeys.has(u.key)) {
+        merged.push(u);
+      }
+    }
+    return merged;
+  }
+
+  return updates.sort((a, b) => a.key.localeCompare(b.key));
 }
 
 function formatAnswerStr(keys: string[], qType?: Question['type']): string {
@@ -407,38 +475,42 @@ export function parseAIErrataDecision(
         }
       }
 
-      if (Array.isArray(rawPatch.options) && rawPatch.options.length > 0) {
-        const cleanedOpts = rawPatch.options
-          .map((item) => {
-            if (!item || typeof item !== 'object') return null;
-            const o = item as Record<string, unknown>;
-            const key = typeof o.key === 'string' ? o.key.trim().toUpperCase() : '';
-            const text = typeof o.text === 'string' ? o.text.trim() : '';
-            if (!key || !text) return null;
-            return { key, text };
-          })
-          .filter((x): x is { key: string; text: string } => x !== null);
-
-        if (cleanedOpts.length > 0) {
-          const changed =
-            !baseQuestion ||
-            cleanedOpts.length !== baseQuestion.options.length ||
-            cleanedOpts.some(
-              (o, idx) =>
-                o.key !== baseQuestion.options[idx]?.key ||
-                o.text !== baseQuestion.options[idx]?.text,
-            );
-          if (changed) {
-            fields.options = cleanedOpts;
-            diffs.push({
-              field: 'options',
-              label: '选项',
-              before: baseQuestion
+      const cleanedOpts = normalizeOptionsInput(rawPatch.options, baseQuestion);
+      if (cleanedOpts && cleanedOpts.length > 0) {
+        const changedItems = baseQuestion
+          ? cleanedOpts.filter((o, idx) => {
+              const prev = baseQuestion.options[idx];
+              return !prev || o.key !== prev.key || o.text !== prev.text;
+            })
+          : cleanedOpts;
+        const countChanged = Boolean(
+          baseQuestion && cleanedOpts.length !== baseQuestion.options.length,
+        );
+        if (!baseQuestion || countChanged || changedItems.length > 0) {
+          fields.options = cleanedOpts;
+          const beforeStr =
+            baseQuestion && !countChanged
+              ? changedItems
+                  .map((o) => {
+                    const prev = baseQuestion.options.find(
+                      (p) => p.key.toUpperCase() === o.key.toUpperCase(),
+                    );
+                    return prev ? `${prev.key}.${prev.text}` : `${o.key}.（新增）`;
+                  })
+                  .join(' / ')
+              : baseQuestion
                 ? baseQuestion.options.map((o) => `${o.key}.${o.text}`).join(' / ')
-                : '（未知）',
-              after: cleanedOpts.map((o) => `${o.key}.${o.text}`).join(' / '),
-            });
-          }
+                : '（未知）';
+          const afterStr =
+            baseQuestion && !countChanged
+              ? changedItems.map((o) => `${o.key}.${o.text}`).join(' / ')
+              : cleanedOpts.map((o) => `${o.key}.${o.text}`).join(' / ');
+          diffs.push({
+            field: 'options',
+            label: '选项',
+            before: beforeStr,
+            after: afterStr,
+          });
         }
       }
 

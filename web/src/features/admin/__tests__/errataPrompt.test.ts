@@ -182,4 +182,101 @@ describe('parseAIErrataDecision', () => {
       ).ok,
     ).toBe(false);
   });
+
+  it('supports object-map, partial object-map, partial array, and string-array patch.options', () => {
+    const mayuanQ: Question = {
+      ...sampleQuestion,
+      id: 'mayuan:1000-ch1-s2-s-072',
+      stem: '下列成语中包含辩证否定原理的有（ ）',
+      options: [
+        { key: 'A', text: '塞翁失马，安知非福' },
+        { key: 'B', text: '水滴石穿，绳锯木断' },
+        { key: 'C', text: '古为今用，洋为今用' },
+        { key: 'D', text: '厚今薄古，厚古非今' },
+      ],
+      answer: ['C'],
+      answerStr: 'C',
+    };
+
+    // Exact repro: full object-map options
+    const objMapRes = parseAIErrataDecision(
+      JSON.stringify({
+        schema: 'sizheng.errata.decision.v1',
+        questionId: mayuanQ.id,
+        verdict: 'patch',
+        confidence: 'high',
+        summary: '选项 C 笔误',
+        adminReply: '已更正选项 C',
+        patch: {
+          stem: null,
+          options: {
+            A: '塞翁失马，安知非福',
+            B: '水滴石穿，绳锯木断',
+            C: '古为今用，洋为中用',
+            D: '厚今薄古，厚古非今',
+          },
+          answer: null,
+          explanation: '辩证否定的实质是“扬弃”。',
+        },
+      }),
+      mayuanQ.id,
+      mayuanQ,
+    );
+    expect(objMapRes.ok).toBe(true);
+    if (objMapRes.ok) {
+      expect(objMapRes.decision.fields.options?.[2]).toEqual({
+        key: 'C',
+        text: '古为今用，洋为中用',
+      });
+      const optDiff = objMapRes.diffs.find((d) => d.field === 'options');
+      expect(optDiff?.before).toBe('C.古为今用，洋为今用');
+      expect(optDiff?.after).toBe('C.古为今用，洋为中用');
+    }
+
+    // Partial object-map options preserves untouched A/B/D
+    const partialMapRes = parseAIErrataDecision(
+      JSON.stringify({
+        verdict: 'patch',
+        summary: '仅改 C',
+        patch: { options: { C: '古为今用，洋为中用' } },
+      }),
+      mayuanQ.id,
+      mayuanQ,
+    );
+    expect(partialMapRes.ok).toBe(true);
+    if (partialMapRes.ok) {
+      expect(partialMapRes.decision.fields.options).toHaveLength(4);
+      expect(partialMapRes.decision.fields.options?.[0].text).toBe('塞翁失马，安知非福');
+      expect(partialMapRes.decision.fields.options?.[2].text).toBe('古为今用，洋为中用');
+    }
+
+    // Partial array and string array options
+    const partialArrRes = parseAIErrataDecision(
+      JSON.stringify({
+        verdict: 'patch',
+        summary: '仅改 C 数组',
+        patch: { options: [{ key: 'c', text: '古为今用，洋为中用' }] },
+      }),
+      mayuanQ.id,
+      mayuanQ,
+    );
+    expect(partialArrRes.ok).toBe(true);
+    if (partialArrRes.ok) {
+      expect(partialArrRes.decision.fields.options?.[2].text).toBe('古为今用，洋为中用');
+    }
+
+    const strArrRes = parseAIErrataDecision(
+      JSON.stringify({
+        verdict: 'patch',
+        summary: '字符串数组改 C',
+        patch: { options: ['C. 古为今用，洋为中用'] },
+      }),
+      mayuanQ.id,
+      mayuanQ,
+    );
+    expect(strArrRes.ok).toBe(true);
+    if (strArrRes.ok) {
+      expect(strArrRes.decision.fields.options?.[2].text).toBe('古为今用，洋为中用');
+    }
+  });
 });
