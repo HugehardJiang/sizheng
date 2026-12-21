@@ -427,7 +427,7 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
                     ) : (
                       <span
                         key={seg.key}
-                        className="mx-0.5 inline rounded-[4px] bg-zinc-100 px-1 py-0.5 font-medium text-zinc-950 dark:bg-zinc-800 dark:text-zinc-50"
+                        className="bui-kw-highlight mx-0.5 inline"
                       >
                         {seg.value}
                       </span>

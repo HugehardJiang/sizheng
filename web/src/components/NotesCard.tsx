@@ -1,5 +1,9 @@
 import { ArrowRight, BookOpen, Check, Eye, EyeOff, Lightbulb } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import {
+  KEYWORD_HIGHLIGHT_PRESETS,
+  useKeywordHighlight,
+} from '../lib/keywordHighlight';
 import { FOCUS_RING, prefersReducedMotion } from '../lib/motion';
 import { cn } from '../lib/utils';
 import type { SectionMeta, SectionNote } from '../types';
@@ -70,6 +74,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
   }) => {
     const [clozeMode, setClozeMode] = useState(false);
     const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
+    const [kwHighlight, setKwHighlight] = useKeywordHighlight();
 
     useEffect(() => {
       if (!highlightPointId) return;
@@ -206,25 +211,62 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
             </div>
           </div>
 
-          {/* Point Mastery Progress Hairline */}
-          {pointsCount > 0 && (
-            <div className="flex items-center gap-3 pt-1">
-              <div className="h-1 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-900">
-                <div
-                  className={cn(
-                    'h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]',
-                    allMastered
-                      ? 'bg-emerald-500 dark:bg-emerald-400'
-                      : 'bg-zinc-900 dark:bg-zinc-100',
-                  )}
-                  style={{ width: `${masteryPct}%` }}
-                />
+          {/* Point Mastery Progress Hairline + Keyword Highlight Swatch Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            {pointsCount > 0 ? (
+              <div className="flex min-w-[140px] flex-1 items-center gap-2.5">
+                <div className="h-1 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-900">
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-[width] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                      allMastered
+                        ? 'bg-emerald-500 dark:bg-emerald-400'
+                        : 'bg-zinc-900 dark:bg-zinc-100',
+                    )}
+                    style={{ width: `${masteryPct}%` }}
+                  />
+                </div>
+                <span className="shrink-0 text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
+                  {masteryPct}%
+                </span>
               </div>
-              <span className="shrink-0 text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
-                {masteryPct}%
-              </span>
+            ) : (
+              <div />
+            )}
+
+            <div
+              role="radiogroup"
+              aria-label="关键词高亮配色"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50/80 px-2.5 py-1 dark:border-zinc-800 dark:bg-zinc-900/60"
+            >
+              <span className="mr-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">高亮</span>
+              {KEYWORD_HIGHLIGHT_PRESETS.map((preset) => {
+                const active = kwHighlight === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={preset.label}
+                    title={`关键词高亮：${preset.label}`}
+                    onClick={() => {
+                      playSoftClick(soundEnabled);
+                      setKwHighlight(preset.id);
+                    }}
+                    className={cn(
+                      'size-4 cursor-pointer rounded-full transition-transform duration-150 hover:scale-110',
+                      preset.swatchClass,
+                      active
+                        ? 'ring-2 ring-zinc-900 ring-offset-1 ring-offset-white dark:ring-zinc-100 dark:ring-offset-zinc-900'
+                        : 'opacity-70 hover:opacity-100',
+                      FOCUS_RING,
+                    )}
+                  />
+                );
+              })}
             </div>
-          )}
+          </div>
         </CardHeader>
 
         <div className="border-t border-zinc-200 dark:border-zinc-800" />
@@ -321,7 +363,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                         return (
                           <span
                             key={seg.key}
-                            className="mx-0.5 inline rounded-[4px] bg-zinc-100 px-1 py-0.5 font-medium text-zinc-950 dark:bg-zinc-800/80 dark:text-zinc-50"
+                            className="bui-kw-highlight mx-0.5 inline"
                           >
                             {seg.value}
                           </span>

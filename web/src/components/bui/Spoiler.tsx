@@ -534,7 +534,7 @@ export function Spoiler({
         data-tour={dataTour}
         className={cn(
           shape,
-          'bg-zinc-100 font-medium text-zinc-950 outline-none dark:bg-zinc-800/80 dark:text-zinc-50',
+          'bui-kw-highlight outline-none',
           className,
         )}
         ref={rootRef}

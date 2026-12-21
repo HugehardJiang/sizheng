@@ -389,3 +389,74 @@ html[data-theme-reveal]::view-transition-new(root) {
 .dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(161, 161, 170, 0.42);
 }
+
+/* Global accessible keyword highlight presets (synced across NotesCard, Spoiler, PracticeFeedback) */
+.bui-kw-highlight {
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 0.08em 0.32em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+  /* Default: amber warm highlighter */
+  background-color: rgba(254, 240, 138, 0.72);
+  color: #78350f;
+  box-shadow: inset 0 -2px 0 rgba(245, 158, 11, 0.55);
+}
+
+.dark .bui-kw-highlight {
+  background-color: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  box-shadow: inset 0 -1.5px 0 rgba(251, 191, 36, 0.45);
+}
+
+html[data-kw-highlight='emerald'] .bui-kw-highlight {
+  background-color: rgba(167, 243, 208, 0.65);
+  color: #064e3b;
+  box-shadow: inset 0 -2px 0 rgba(16, 185, 129, 0.5);
+}
+
+html.dark[data-kw-highlight='emerald'] .bui-kw-highlight {
+  background-color: rgba(16, 185, 129, 0.22);
+  color: #a7f3d0;
+  box-shadow: inset 0 -1.5px 0 rgba(52, 211, 153, 0.45);
+}
+
+html[data-kw-highlight='sky'] .bui-kw-highlight {
+  background-color: rgba(186, 230, 253, 0.72);
+  color: #0c4a6e;
+  box-shadow: inset 0 -2px 0 rgba(14, 165, 233, 0.5);
+}
+
+html.dark[data-kw-highlight='sky'] .bui-kw-highlight {
+  background-color: rgba(14, 165, 233, 0.22);
+  color: #bae6fd;
+  box-shadow: inset 0 -1.5px 0 rgba(56, 189, 248, 0.45);
+}
+
+html[data-kw-highlight='rose'] .bui-kw-highlight {
+  background-color: rgba(254, 205, 211, 0.72);
+  color: #881337;
+  box-shadow: inset 0 -2px 0 rgba(244, 63, 94, 0.5);
+}
+
+html.dark[data-kw-highlight='rose'] .bui-kw-highlight {
+  background-color: rgba(244, 63, 94, 0.24);
+  color: #fecdd3;
+  box-shadow: inset 0 -1.5px 0 rgba(251, 113, 133, 0.45);
+}
+
+html[data-kw-highlight='mono'] .bui-kw-highlight {
+  background-color: #f4f4f5;
+  color: #09090b;
+  box-shadow: inset 0 -2px 0 rgba(24, 24, 27, 0.35);
+}
+
+html.dark[data-kw-highlight='mono'] .bui-kw-highlight {
+  background-color: rgba(63, 63, 70, 0.75);
+  color: #fafafa;
+  box-shadow: inset 0 -1.5px 0 rgba(244, 244, 245, 0.35);
+}
