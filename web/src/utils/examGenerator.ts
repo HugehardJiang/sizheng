@@ -161,9 +161,28 @@ export interface MockExamComposition {
   priorityShortfall: boolean;
 }
 
+export function filterBankByExcludedChapters<
+  T extends Pick<QuestionBank, 'chapters' | 'questions'>,
+>(bank: T, excludedChapterIds?: ReadonlySet<string> | readonly string[]): T {
+  const excluded =
+    excludedChapterIds instanceof Set
+      ? excludedChapterIds
+      : Array.isArray(excludedChapterIds) && excludedChapterIds.length > 0
+        ? new Set(excludedChapterIds)
+        : null;
+  if (!excluded || excluded.size === 0) return bank;
+  return {
+    ...bank,
+    chapters: bank.chapters.filter((ch) => !excluded.has(ch.id)),
+    questions: bank.questions.filter((q) => !excluded.has(q.chapterId)),
+  };
+}
+
 export interface MockPriorityPoolSummary {
   totalSingle: number;
   totalMultiple: number;
+  effectiveSingleTarget: number;
+  effectiveMultipleTarget: number;
   unseenSingle: number;
   unseenMultiple: number;
   wrongSingle: number;
@@ -197,10 +216,17 @@ export function inspectMockPriorityPool(
   source: MockExamSource,
   records: Readonly<Record<string, QuestionRecord>>,
   mockConfig?: Pick<CourseMockConfig, 'singleTarget' | 'multipleTarget'>,
+  excludedChapterIds?: ReadonlySet<string> | readonly string[],
 ): MockPriorityPoolSummary {
   const singleTarget = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
   const multipleTarget = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
-  const pool = selectMockPool(bank.questions, source, bank.banks, bank.curatedBank);
+  const scopedBank = filterBankByExcludedChapters(bank, excludedChapterIds);
+  const pool = selectMockPool(
+    scopedBank.questions,
+    source,
+    scopedBank.banks,
+    scopedBank.curatedBank,
+  );
   let totalSingle = 0;
   let totalMultiple = 0;
   let unseenSingle = 0;
@@ -223,14 +249,18 @@ export function inspectMockPriorityPool(
     }
   }
 
+  const effectiveSingleTarget = Math.min(singleTarget, totalSingle);
+  const effectiveMultipleTarget = Math.min(multipleTarget, totalMultiple);
   const prioritySingle = unseenSingle + wrongSingle;
   const priorityMultiple = unseenMultiple + wrongMultiple;
-  const singleShortfall = Math.max(0, singleTarget - prioritySingle);
-  const multipleShortfall = Math.max(0, multipleTarget - priorityMultiple);
+  const singleShortfall = Math.max(0, effectiveSingleTarget - prioritySingle);
+  const multipleShortfall = Math.max(0, effectiveMultipleTarget - priorityMultiple);
 
   return {
     totalSingle,
     totalMultiple,
+    effectiveSingleTarget,
+    effectiveMultipleTarget,
     unseenSingle,
     unseenMultiple,
     wrongSingle,
@@ -495,14 +525,21 @@ export function generateMockExam(
   rng: () => number = Math.random,
   priorityOptions?: MockExamPriorityOptions,
   mockConfig?: Pick<CourseMockConfig, 'singleTarget' | 'multipleTarget'>,
+  excludedChapterIds?: ReadonlySet<string> | readonly string[],
 ): GeneratedMockExam {
   const singleTarget = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
   const multipleTarget = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
-  const pool = selectMockPool(bank.questions, source, bank.banks, bank.curatedBank);
+  const scopedBank = filterBankByExcludedChapters(bank, excludedChapterIds);
+  const pool = selectMockPool(
+    scopedBank.questions,
+    source,
+    scopedBank.banks,
+    scopedBank.curatedBank,
+  );
   const singlesByChapter = new Map<string, Question[]>();
   const multiplesByChapter = new Map<string, Question[]>();
 
-  for (const ch of bank.chapters) {
+  for (const ch of scopedBank.chapters) {
     singlesByChapter.set(ch.id, []);
     multiplesByChapter.set(ch.id, []);
   }
@@ -519,17 +556,24 @@ export function generateMockExam(
     }
   }
 
-  const singleCaps = bank.chapters.map((ch) => ({
+  if (totalSingle === 0 && totalMulti === 0) {
+    throw new Error('当前考试范围内暂无可用题目，请至少保留一个包含题目的章节');
+  }
+
+  const effectiveSingleTarget = Math.min(singleTarget, totalSingle);
+  const effectiveMultipleTarget = Math.min(multipleTarget, totalMulti);
+
+  const singleCaps = scopedBank.chapters.map((ch) => ({
     id: ch.id,
     count: singlesByChapter.get(ch.id)?.length ?? 0,
   }));
-  const multiCaps = bank.chapters.map((ch) => ({
+  const multiCaps = scopedBank.chapters.map((ch) => ({
     id: ch.id,
     count: multiplesByChapter.get(ch.id)?.length ?? 0,
   }));
 
-  const singleQuota = apportionByWeight(singleCaps, singleTarget);
-  const multiQuota = apportionByWeight(multiCaps, multipleTarget);
+  const singleQuota = apportionByWeight(singleCaps, effectiveSingleTarget);
+  const multiQuota = apportionByWeight(multiCaps, effectiveMultipleTarget);
 
   let pickedSingles: Question[] = [];
   let pickedMultiples: Question[] = [];
@@ -537,18 +581,18 @@ export function generateMockExam(
 
   if (priorityOptions?.enabled) {
     const singleRes = pickPriorityForType(
-      bank.chapters,
+      scopedBank.chapters,
       singlesByChapter,
       singleQuota,
-      singleTarget,
+      effectiveSingleTarget,
       priorityOptions,
       rng,
     );
     const multiRes = pickPriorityForType(
-      bank.chapters,
+      scopedBank.chapters,
       multiplesByChapter,
       multiQuota,
-      multipleTarget,
+      effectiveMultipleTarget,
       priorityOptions,
       rng,
     );
@@ -567,7 +611,7 @@ export function generateMockExam(
       priorityShortfall: singleRes.mastered > 0 || multiRes.mastered > 0,
     };
   } else {
-    for (const ch of bank.chapters) {
+    for (const ch of scopedBank.chapters) {
       const sNeed = singleQuota[ch.id] ?? 0;
       const mNeed = multiQuota[ch.id] ?? 0;
       if (sNeed > 0) {
@@ -589,12 +633,12 @@ export function generateMockExam(
   return {
     questions: orderedQuestions,
     poolSize: { single: totalSingle, multiple: totalMulti },
-    singleQuotaByChapter: bank.chapters.map((ch) => ({
+    singleQuotaByChapter: scopedBank.chapters.map((ch) => ({
       chapterId: ch.id,
       chapterTitle: ch.title,
       count: singleQuota[ch.id] ?? 0,
     })),
-    multipleQuotaByChapter: bank.chapters.map((ch) => ({
+    multipleQuotaByChapter: scopedBank.chapters.map((ch) => ({
       chapterId: ch.id,
       chapterTitle: ch.title,
       count: multiQuota[ch.id] ?? 0,

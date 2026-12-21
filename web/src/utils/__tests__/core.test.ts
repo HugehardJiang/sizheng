@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { COURSES_BY_ID } from '../../courses';
+import {
+  CHANGELOG_ENTRIES,
+  compareSemver,
+  isChangelogEntryNew,
+} from '../../data/changelog';
 import type { CourseBundle, Question } from '../../types';
 import {
   calculateExamScore,
   generateMockExam,
   gradeMultipleChoice,
+  inspectMockPriorityPool,
 } from '../examGenerator';
 import { parseClozeSegments, parseMarkdownToSectionNote } from '../notesLoader';
 import { selectStudyQuestions } from '../questionUtils';
@@ -221,5 +227,81 @@ describe('course default exam dates', () => {
     const ref = new Date(2026, 11, 20);
     expect(COURSES_BY_ID.mayuan.getDefaultExamDate(ref)).toBe('2027-01-06');
     expect(COURSES_BY_ID.xigai.getDefaultExamDate(ref)).toBe('2027-01-14');
+  });
+});
+
+describe('changelog helpers and user-facing purity', () => {
+  it('orders versions strictly descending and marks multi-version skips as new', () => {
+    for (let i = 1; i < CHANGELOG_ENTRIES.length; i += 1) {
+      expect(compareSemver(CHANGELOG_ENTRIES[i - 1].version, CHANGELOG_ENTRIES[i].version)).toBeGreaterThan(0);
+    }
+    const newVersions = CHANGELOG_ENTRIES.filter((entry, idx) =>
+      isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
+    ).map((e) => e.version);
+    expect(newVersions).toEqual(['1.8.0', '1.7.0', '1.6.0', '1.5.2', '1.5.0']);
+    expect(isChangelogEntryNew('1.4.0', '1.4.0', false)).toBe(false);
+    expect(isChangelogEntryNew('1.8.0', null, true)).toBe(true);
+    expect(isChangelogEntryNew('1.7.0', null, false)).toBe(false);
+  });
+
+  it('excludes admin-only and ops terms from student changelog entries', () => {
+    const text = JSON.stringify(CHANGELOG_ENTRIES);
+    for (const banned of ['管理后台', '工作台', 'vault_deks', 'setup', 'MySQL', 'Redis', 'AI Prompt']) {
+      expect(text.toLowerCase()).not.toContain(banned.toLowerCase());
+    }
+  });
+});
+
+describe('mock exam chapter exclusion', () => {
+  it('skips excluded chapters and adapts paper size cleanly when remaining pool is smaller', () => {
+    const makeQ = (id: string, chapterId: string, type: 'single' | 'multiple'): Question => ({
+      id,
+      bankId: 'mayuan:1jikao',
+      bankName: '1机考',
+      chapterId,
+      chapterTitle: chapterId,
+      sectionId: `${chapterId}-s1`,
+      sectionTitle: '节一',
+      type,
+      number: 1,
+      stem: `题干 ${id}`,
+      options: [
+        { key: 'A', text: '甲' },
+        { key: 'B', text: '乙' },
+      ],
+      answer: ['A'],
+      answerStr: 'A',
+    });
+
+    const bank = {
+      chapters: [
+        { id: 'mayuan:ch1', index: 1, title: '第一章', subtitle: '', sections: [] },
+        { id: 'mayuan:ch2', index: 2, title: '第二章', subtitle: '', sections: [] },
+      ],
+      questions: [
+        ...Array.from({ length: 12 }, (_, i) => makeQ(`mayuan:c1-s-${i}`, 'mayuan:ch1', 'single')),
+        ...Array.from({ length: 4 }, (_, i) => makeQ(`mayuan:c1-m-${i}`, 'mayuan:ch1', 'multiple')),
+        ...Array.from({ length: 60 }, (_, i) => makeQ(`mayuan:c2-s-${i}`, 'mayuan:ch2', 'single')),
+        ...Array.from({ length: 15 }, (_, i) => makeQ(`mayuan:c2-m-${i}`, 'mayuan:ch2', 'multiple')),
+      ],
+    };
+
+    const summary = inspectMockPriorityPool(bank, 'all_dedup', {}, undefined, ['mayuan:ch2']);
+    expect(summary.totalSingle).toBe(12);
+    expect(summary.totalMultiple).toBe(4);
+    expect(summary.effectiveSingleTarget).toBe(12);
+    expect(summary.effectiveMultipleTarget).toBe(4);
+
+    const exam = generateMockExam(bank, 'all_dedup', Math.random, undefined, undefined, [
+      'mayuan:ch2',
+    ]);
+    expect(exam.questions).toHaveLength(16);
+    expect(exam.questions.every((q) => q.chapterId === 'mayuan:ch1')).toBe(true);
+    expect(() =>
+      generateMockExam(bank, 'all_dedup', Math.random, undefined, undefined, [
+        'mayuan:ch1',
+        'mayuan:ch2',
+      ]),
+    ).toThrow();
   });
 });

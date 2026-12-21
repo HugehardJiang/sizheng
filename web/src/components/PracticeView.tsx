@@ -1,4 +1,12 @@
-import { ArrowLeft, ArrowRight, Bookmark, FileQuestion, Flame, Timer } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  CheckCircle2,
+  FileQuestion,
+  Flame,
+  Timer,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { usePaceTimer } from '../hooks/usePaceTimer';
 import { useSwipeNavigation } from '../hooks/useSwipeNavigation';
@@ -63,6 +71,7 @@ interface PracticeViewProps {
     record: QuestionRecord;
   };
   onToggleBookmark: (questionId: string) => void;
+  onMarkWrongMastered?: (questionId: string) => void;
   onExit?: () => void;
 }
 
@@ -138,6 +147,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
   onVoteQuestion,
   onRecordAnswer,
   onToggleBookmark,
+  onMarkWrongMastered,
   onExit,
 }) => {
   const initialIdx = getInitialIndex(questions, initialQuestionId);
@@ -658,8 +668,29 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
               {sourceLabel} · {currentQuestion.chapterTitle}
             </span>
             {qRec?.inWrongBook && (
-              <Badge variant="danger" size="sm">
-                错题连对 {qRec.consecutiveCorrect}/2 移出
+              <>
+                <Badge variant="danger" size="sm">
+                  错题连对 {qRec.consecutiveCorrect}/2 移出
+                </Badge>
+                {onMarkWrongMastered && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkWrongMastered(currentQuestion.id)}
+                    title="一键移出待攻克队列（保留在已掌握历史错题档案中）"
+                    className={cn(
+                      'inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border border-emerald-300/90 bg-emerald-50 px-2 text-[11px] font-medium text-emerald-700 transition-colors hover:border-emerald-400 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70',
+                      FOCUS_RING,
+                    )}
+                  >
+                    <CheckCircle2 aria-hidden="true" className="size-3" />
+                    <span>标为已掌握</span>
+                  </button>
+                )}
+              </>
+            )}
+            {!qRec?.inWrongBook && (qRec?.wrongCount ?? 0) > 0 && wrongBookMode && (
+              <Badge variant="success" size="sm">
+                已标为已掌握
               </Badge>
             )}
             {telemetryMap?.[currentQuestion.id]?.valueTier === 'gem' && (
@@ -815,6 +846,12 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
                 disputedInfo={disputedMap?.[currentQuestion.id]}
                 actionExtra={renderFeedbackAction?.(currentQuestion)}
                 footerSlot={renderFeedbackFooter?.(currentQuestion)}
+                canMarkMastered={Boolean(qRec?.inWrongBook && onMarkWrongMastered)}
+                onMarkMastered={
+                  onMarkWrongMastered
+                    ? () => onMarkWrongMastered(currentQuestion.id)
+                    : undefined
+                }
                 onVoteQuestion={onVoteQuestion}
                 onJumpToNote={onJumpToNote}
               />

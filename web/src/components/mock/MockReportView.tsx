@@ -65,8 +65,10 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
   const multipleCount = reportQuestions.filter((q) => q.type === 'multiple').length;
   const totalQuestions = Math.max(reportQuestions.length, report.items.length, 1);
 
-  const scoreTone = report.score >= 80 ? 'success' : report.score >= 60 ? 'warning' : 'danger';
-  const scoreLabel = report.score >= 80 ? '成绩优秀' : report.score >= 60 ? '达到及格' : '仍需巩固';
+  const maxScore = report.maxScore > 0 ? report.maxScore : 100;
+  const scoreRatioPct = Math.round((report.score / maxScore) * 100);
+  const scoreTone = scoreRatioPct >= 80 ? 'success' : scoreRatioPct >= 60 ? 'warning' : 'danger';
+  const scoreLabel = scoreRatioPct >= 80 ? '成绩优秀' : scoreRatioPct >= 60 ? '达到及格' : '仍需巩固';
   const paceFast = report.avgTimePerQuestionSec <= SINGLE_PACE_LIMIT_SECONDS;
 
   // Segmented breakdown inspired by kokonutui/metric-card.tsx
@@ -124,7 +126,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
       <Card radius="2xl" className="bui-enter p-6" style={enterStyle(0)}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <ProgressRing size={76} strokeWidth={6} percent={report.score} tone={scoreTone}>
+            <ProgressRing size={76} strokeWidth={6} percent={scoreRatioPct} tone={scoreTone}>
               <RollingNumber
                 value={report.score}
                 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50"
@@ -187,7 +189,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="font-medium text-zinc-700 dark:text-zinc-300">试卷题型构成</span>
             <span className="text-zinc-500 tabular-nums dark:text-zinc-400">
-              共 {totalQuestions} 题 · 满分 100 分
+              共 {totalQuestions} 题 · 满分 {maxScore} 分
             </span>
           </div>
 

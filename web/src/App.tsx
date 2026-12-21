@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { fetchVaultEntitlements, unlockVaultPasscode } from './api';
 import { BackupModal } from './components/BackupModal';
+import { ChangelogModal } from './components/ChangelogModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { CommunityModal } from './components/CommunityModal';
 import { ConfettiBurst } from './components/ConfettiBurst';
@@ -31,6 +32,12 @@ import { VaultModule } from './components/VaultModule';
 import { VaultUnlockModal } from './components/VaultUnlockModal';
 import { Button, BuugooLogo, Card, Drawer, InlineAlert, StatusPill } from './components/bui';
 import type { GradedState } from './components/practice/PracticeFeedback';
+import {
+  CURRENT_APP_VERSION,
+  compareSemver,
+  loadLastSeenChangelogVersion,
+  saveLastSeenChangelogVersion,
+} from './data/changelog';
 import {
   COURSE_LIST,
   getCourseConfig,
@@ -326,6 +333,13 @@ function AppShell() {
   const [skipLowValue, setSkipLowValue] = useState<boolean>(() => loadSkipLowValue());
   const [wrongBookMode, setWrongBookMode] = useState<WrongBookMode>(() => loadWrongBookMode());
   const wrongBookModeRef = useRef<WrongBookMode>(wrongBookMode);
+
+  // User-facing cumulative changelog modal
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [changelogPrevSeen, setChangelogPrevSeen] = useState<string | null>(() =>
+    loadLastSeenChangelogVersion(),
+  );
+  const changelogAutoCheckedRef = useRef(false);
 
   // Onboarding tour
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => {
@@ -746,6 +760,22 @@ function AppShell() {
     [patchedBundle, activeCourse],
   );
 
+  const excludedChapterIds = useMemo(
+    () => (Array.isArray(activePrefs.excludedChapterIds) ? activePrefs.excludedChapterIds : []),
+    [activePrefs.excludedChapterIds],
+  );
+  const excludedChapterSet = useMemo(
+    () => new Set(excludedChapterIds),
+    [excludedChapterIds],
+  );
+  const activeDedupedQuestions = useMemo(
+    () =>
+      excludedChapterSet.size > 0
+        ? dedupedAllQuestions.filter((q) => !excludedChapterSet.has(q.chapterId))
+        : dedupedAllQuestions,
+    [dedupedAllQuestions, excludedChapterSet],
+  );
+
   const studyQuestions = useMemo(
     () =>
       patchedBundle
@@ -801,6 +831,30 @@ function AppShell() {
     },
     [updateActiveCoursePrefs],
   );
+
+  const handleToggleExcludeChapter = useCallback(
+    (chapterId: string) => {
+      const ch = patchedBundle?.chapters.find((c) => c.id === chapterId);
+      const label = ch ? (ch.index === 0 ? '导论' : ch.title) : '该章节';
+      const cur = Array.isArray(activePrefs.excludedChapterIds)
+        ? activePrefs.excludedChapterIds
+        : [];
+      const exists = cur.includes(chapterId);
+      const next = exists ? cur.filter((id) => id !== chapterId) : [...cur, chapterId];
+      updateActiveCoursePrefs({ excludedChapterIds: next });
+      notify(
+        exists
+          ? `已恢复「${label}」至考试范围`
+          : `已屏蔽「${label}」，模考与智能快刷将自动跳过`,
+      );
+    },
+    [patchedBundle, activePrefs.excludedChapterIds, updateActiveCoursePrefs, notify],
+  );
+
+  const handleResetExcludedChapters = useCallback(() => {
+    updateActiveCoursePrefs({ excludedChapterIds: [] });
+    notify('已恢复全部章节至考试范围');
+  }, [updateActiveCoursePrefs, notify]);
 
   const handleToggleDedupe = useCallback(() => {
     setDedupeEnabled((prev) => {
@@ -888,9 +942,12 @@ function AppShell() {
   );
 
   const handleGlobalQuickSprint = useCallback(() => {
-    if (dedupedAllQuestions.length === 0) return;
+    if (activeDedupedQuestions.length === 0) {
+      notify('所有章节均已屏蔽，请先取消屏蔽部分章节后再开始快刷');
+      return;
+    }
     const picked = buildQuickSprintQuestions(
-      dedupedAllQuestions,
+      activeDedupedQuestions,
       recordsRef.current,
       Date.now(),
       10,
@@ -901,7 +958,7 @@ function AppShell() {
       exitLabel: '返回上一视图',
       questions: picked,
     });
-  }, [dedupedAllQuestions, telemetryMap, courseConfig.shortName]);
+  }, [activeDedupedQuestions, telemetryMap, courseConfig.shortName, notify]);
 
   const handleToggleZenMode = useCallback(() => {
     playSoftClick(soundEnabled);
@@ -1113,14 +1170,19 @@ function AppShell() {
   );
 
   const handleRemoveFromWrongBook = useCallback(
-    (questionId: string) => {
+    (questionId: string, options?: { silent?: boolean }) => {
+      const now = Date.now();
+      let changed = false;
       setRecords((prev) => {
         const cur = prev[questionId];
-        if (!cur) return prev;
+        if (!cur || !cur.inWrongBook) return prev;
+        changed = true;
         const updated: QuestionRecord = {
           ...cur,
           inWrongBook: false,
-          lastAttemptAt: Date.now(),
+          consecutiveCorrect: Math.max(cur.consecutiveCorrect, 2),
+          nextReviewAt: null,
+          lastAttemptAt: now,
         };
         const next = { ...prev, [questionId]: updated };
         recordsRef.current = next;
@@ -1128,8 +1190,11 @@ function AppShell() {
         void enqueueRecordDirty(updated, activeCourse);
         return next;
       });
+      if (changed && !options?.silent) {
+        notify('已标为已掌握（保留在「已掌握 · 曾错」档案中）');
+      }
     },
-    [activeCourse],
+    [activeCourse, notify],
   );
 
   const handleReturnToWrongBook = useCallback(
@@ -1425,7 +1490,7 @@ function AppShell() {
     [questionLookupByCourse],
   );
 
-  // Per-course statistics (strictly isolated to activeCourse questions)
+  // Per-course statistics (strictly isolated to activeCourse & excluding shielded chapters)
   const { wrongBookCount, dueReviewCount, redListCount, bookmarkCount } = useMemo(() => {
     let wrong = 0;
     let due = 0;
@@ -1433,6 +1498,7 @@ function AppShell() {
     let bookmarked = 0;
     const qs = patchedBundle?.questions ?? [];
     for (const q of qs) {
+      if (excludedChapterSet.has(q.chapterId)) continue;
       const r = records[q.id];
       if (!r) continue;
       if (r.inWrongBook) {
@@ -1448,7 +1514,7 @@ function AppShell() {
       redListCount: red,
       bookmarkCount: bookmarked,
     };
-  }, [patchedBundle, records, nowTs]);
+  }, [patchedBundle, excludedChapterSet, records, nowTs]);
 
   const masteredQuestionsCount = useMemo(() => {
     let count = 0;
@@ -1474,6 +1540,27 @@ function AppShell() {
   const showSetupModal = needsSetup && (!setupWizardDismissed || setupWizardManualOpen);
 
   const tourActive = onboardingOpen && !showSplash && !showSetupModal && Boolean(patchedBundle);
+
+  // Auto-popup cumulative changelog once per new version (never interrupts splash/setup/onboarding/admin)
+  useEffect(() => {
+    if (changelogAutoCheckedRef.current) return;
+    if (showSplash || showSetupModal || onboardingOpen || adminOpen) return;
+    changelogAutoCheckedRef.current = true;
+    const lastSeen = loadLastSeenChangelogVersion();
+    if (!lastSeen || compareSemver(CURRENT_APP_VERSION, lastSeen) > 0) {
+      const timer = window.setTimeout(() => {
+        setChangelogPrevSeen(lastSeen);
+        setChangelogOpen(true);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [showSplash, showSetupModal, onboardingOpen, adminOpen]);
+
+  const handleCloseChangelog = useCallback(() => {
+    setChangelogOpen(false);
+    saveLastSeenChangelogVersion(CURRENT_APP_VERSION);
+  }, []);
 
   const clearTourTimer = useCallback(() => {
     if (tourTimerRef.current !== null) {
@@ -2135,6 +2222,7 @@ function AppShell() {
                   onTelemetryAnswer={handleTelemetryAnswer}
                   onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
                   onToggleBookmark={handleToggleBookmark}
+                  onMarkWrongMastered={handleRemoveFromWrongBook}
                   onJumpToNote={handleJumpToNoteFromDrill}
                   exitLabel={searchDrill.exitLabel ?? '结束搜题专练'}
                   onExit={handleExitSearchDrill}
@@ -2189,6 +2277,10 @@ function AppShell() {
                     onTelemetryAnswer={tourActive ? undefined : handleTelemetryAnswer}
                     onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
                     onToggleBookmark={handleToggleBookmark}
+                    onMarkWrongMastered={handleRemoveFromWrongBook}
+                    excludedChapterIds={excludedChapterIds}
+                    onToggleExcludeChapter={handleToggleExcludeChapter}
+                    onResetExcludedChapters={handleResetExcludedChapters}
                     disputedMap={currentPatches.disputed}
                     renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
                     renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
@@ -2210,6 +2302,9 @@ function AppShell() {
                     onCelebrate={triggerCelebrate}
                     onFinishExam={handleFinishExam}
                     onTelemetryAnswers={handleTelemetryExamAnswers}
+                    excludedChapterIds={excludedChapterIds}
+                    onToggleExcludeChapter={handleToggleExcludeChapter}
+                    onResetExcludedChapters={handleResetExcludedChapters}
                   />
                 )}
 
@@ -2235,6 +2330,8 @@ function AppShell() {
                     onToggleBookmark={handleToggleBookmark}
                     onRemoveFromWrongBook={handleRemoveFromWrongBook}
                     onReturnToWrongBook={handleReturnToWrongBook}
+                    excludedChapterIds={excludedChapterIds}
+                    onResetExcludedChapters={handleResetExcludedChapters}
                     disputedMap={currentPatches.disputed}
                     renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
                     renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
@@ -2284,6 +2381,20 @@ function AppShell() {
               >
                 <span>QQ 交流群：</span>
                 <span className="bui-mono font-medium tabular-nums">{QQ_GROUP_NUMBER}</span>
+              </button>
+              <span
+                aria-hidden="true"
+                className="hidden text-zinc-300 sm:inline dark:text-zinc-700"
+              >
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => setChangelogOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-zinc-500 transition-colors duration-150 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+              >
+                <span className="bui-mono font-medium tabular-nums">v{CURRENT_APP_VERSION}</span>
+                <span>更新日志</span>
               </button>
             </footer>
           </main>
@@ -2444,6 +2555,13 @@ function AppShell() {
             />
           </Suspense>
         )}
+
+        <ChangelogModal
+          open={changelogOpen}
+          lastSeenVersion={changelogPrevSeen}
+          currentVersion={CURRENT_APP_VERSION}
+          onClose={handleCloseChangelog}
+        />
 
         <OnboardingTour
           open={tourActive}

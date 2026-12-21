@@ -1,7 +1,8 @@
-import { Play } from 'lucide-react';
+import { Check, EyeOff, Play } from 'lucide-react';
 import React from 'react';
 import { enterStyle } from '../../lib/motion';
-import type { MockExamRecord } from '../../types';
+import { cn } from '../../lib/utils';
+import type { ChapterMeta, MockExamRecord } from '../../types';
 import type { MockExamSource, MockPriorityPoolSummary } from '../../utils/examGenerator';
 import {
   Badge,
@@ -20,12 +21,22 @@ import { type MockSourceOption, formatCountdown } from './mockConstants';
 interface MockLobbyProps {
   examSource: MockExamSource;
   sourceOptions: MockSourceOption[];
+  chapters: ChapterMeta[];
+  excludedChapterIds: readonly string[];
+  targetSingle: number;
+  targetMultiple: number;
+  effectiveSingle: number;
+  effectiveMultiple: number;
+  effectiveMaxScore: number;
   priorityMode: boolean;
   prioritySummary: MockPriorityPoolSummary;
   canExpandToAllDedup: boolean;
+  canExpandScopePool?: boolean;
   examHistory: MockExamRecord[];
   onChangeSource: (src: MockExamSource) => void;
   onTogglePriorityMode: (enabled: boolean) => void;
+  onToggleExcludeChapter?: (chapterId: string) => void;
+  onResetExcludedChapters?: () => void;
   onStartExam: () => void;
   onOpenHistory: (rec: MockExamRecord) => void;
 }
@@ -33,15 +44,30 @@ interface MockLobbyProps {
 export const MockLobby: React.FC<MockLobbyProps> = ({
   examSource,
   sourceOptions,
+  chapters,
+  excludedChapterIds,
+  targetSingle,
+  targetMultiple,
+  effectiveSingle,
+  effectiveMultiple,
+  effectiveMaxScore,
   priorityMode,
   prioritySummary,
   canExpandToAllDedup,
+  canExpandScopePool = false,
   examHistory,
   onChangeSource,
   onTogglePriorityMode,
+  onToggleExcludeChapter,
+  onResetExcludedChapters,
   onStartExam,
   onOpenHistory,
 }) => {
+  const excludedSet = new Set(excludedChapterIds);
+  const excludedCount = chapters.filter((ch) => excludedSet.has(ch.id)).length;
+  const hasNoQuestions = effectiveSingle + effectiveMultiple === 0;
+  const isReducedPaper =
+    !hasNoQuestions && (effectiveSingle < targetSingle || effectiveMultiple < targetMultiple);
   const sourceItems = sourceOptions.map((opt) => ({
     id: opt.id,
     title: opt.label,
@@ -78,7 +104,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         <div className="mx-auto mt-6 grid max-w-lg grid-cols-3 divide-x divide-zinc-200 rounded-2xl border border-zinc-200 bg-zinc-50/70 py-3.5 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/50">
           <div>
             <div className="text-lg font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-zinc-50">
-              50 + 10
+              {effectiveSingle} + {effectiveMultiple}
             </div>
             <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">单选 · 多选</div>
           </div>
@@ -90,7 +116,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           </div>
           <div>
             <div className="text-lg font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-zinc-50">
-              100 分
+              {effectiveMaxScore} 分
             </div>
             <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">满分标准</div>
           </div>
@@ -134,24 +160,116 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           </p>
         </div>
 
-        {priorityMode && !prioritySummary.canBuildFullPriorityExam && (
+        {/* Exam Chapter Scope Selector */}
+        {onToggleExcludeChapter && chapters.length > 0 && (
+          <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+                  考试范围
+                </span>
+                <Badge variant={excludedCount > 0 ? 'warning' : 'subtle'} size="sm">
+                  {excludedCount > 0 ? `已屏蔽 ${excludedCount} 章` : `全部 ${chapters.length} 章`}
+                </Badge>
+              </div>
+              {excludedCount > 0 && onResetExcludedChapters && (
+                <button
+                  type="button"
+                  onClick={onResetExcludedChapters}
+                  className="cursor-pointer text-[11px] font-medium text-zinc-600 underline-offset-2 hover:text-zinc-950 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
+                >
+                  恢复全选
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+              点击可屏蔽不考章节，屏蔽后组卷、智能快刷与错题角标将自动跳过。
+            </p>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {chapters.map((ch) => {
+                const isExcluded = excludedSet.has(ch.id);
+                const label = ch.index === 0 ? '导论' : ch.title;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    aria-pressed={!isExcluded}
+                    title={ch.subtitle ? `${ch.title} ${ch.subtitle}` : ch.title}
+                    onClick={() => onToggleExcludeChapter(ch.id)}
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors',
+                      isExcluded
+                        ? 'border-zinc-200 bg-white/50 text-zinc-400 line-through hover:border-zinc-300 hover:text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950/40 dark:text-zinc-500 dark:hover:text-zinc-300'
+                        : 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200',
+                    )}
+                  >
+                    {isExcluded ? (
+                      <EyeOff aria-hidden="true" className="size-3 shrink-0" />
+                    ) : (
+                      <Check aria-hidden="true" className="size-3 shrink-0" />
+                    )}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {hasNoQuestions ? (
           <InlineAlert
-            tone="warning"
+            tone="danger"
             className="mx-auto mt-3 max-w-lg text-left"
-            title="当前新题与错题不足以组成一套完整新卷"
-            description={`当前「${currentSourceLabel}」${shortfallParts.join('、')}，开考时将自动用最久未刷的熟题补足，并尽量避开上一套刚做过的题。`}
+            title="当前考试范围内暂无可用题目"
+            description="请至少保留一个包含单选或多选题的章节，或恢复全部章节后再开始模考。"
             action={
-              canExpandToAllDedup ? (
-                <Button variant="outline" size="xs" onClick={() => onChangeSource('all_dedup')}>
-                  切换至「全库合并去重」获取更多新题
+              onResetExcludedChapters && excludedCount > 0 ? (
+                <Button variant="outline" size="xs" onClick={onResetExcludedChapters}>
+                  恢复全部章节
                 </Button>
               ) : undefined
             }
           />
+        ) : isReducedPaper ? (
+          <InlineAlert
+            tone="info"
+            className="mx-auto mt-3 max-w-lg text-left"
+            title="已按当前考试范围自适应组卷"
+            description={`当前范围共有 ${effectiveSingle} 道单选、${effectiveMultiple} 道多选，本次模考将按实际可用题量组卷（满分 ${effectiveMaxScore} 分）。`}
+            action={
+              canExpandScopePool ? (
+                <Button variant="outline" size="xs" onClick={() => onChangeSource('all_dedup')}>
+                  切换至「全库合并去重」获取更多题目
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          priorityMode &&
+          !prioritySummary.canBuildFullPriorityExam && (
+            <InlineAlert
+              tone="warning"
+              className="mx-auto mt-3 max-w-lg text-left"
+              title="当前新题与错题不足以组成一套完整新卷"
+              description={`当前「${currentSourceLabel}」${shortfallParts.join('、')}，开考时将自动用最久未刷的熟题补足，并尽量避开上一套刚做过的题。`}
+              action={
+                canExpandToAllDedup ? (
+                  <Button variant="outline" size="xs" onClick={() => onChangeSource('all_dedup')}>
+                    切换至「全库合并去重」获取更多新题
+                  </Button>
+                ) : undefined
+              }
+            />
+          )
         )}
 
         <div className="mt-7">
-          <Button size="lg" onClick={onStartExam} className="rounded-full px-8 shadow-xs">
+          <Button
+            size="lg"
+            disabled={hasNoQuestions}
+            onClick={onStartExam}
+            className="rounded-full px-8 shadow-xs"
+          >
             <Play aria-hidden="true" className="size-4 fill-current" />
             <span>开始模拟考试</span>
           </Button>

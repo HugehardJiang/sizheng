@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   BarChart3,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Info,
@@ -46,6 +47,8 @@ interface PracticeFeedbackProps {
   disputedInfo?: DisputedQuestionInfo;
   actionExtra?: React.ReactNode;
   footerSlot?: React.ReactNode;
+  canMarkMastered?: boolean;
+  onMarkMastered?: () => void;
   onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
   onJumpToNote?: (sectionId: string, pointId?: string) => void;
 }
@@ -68,6 +71,8 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
   disputedInfo,
   actionExtra,
   footerSlot,
+  canMarkMastered = false,
+  onMarkMastered,
   onVoteQuestion,
   onJumpToNote,
 }) => {
@@ -145,8 +150,19 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
         </div>
       }
       action={
-        relevantPoints.length > 0 || onJumpToNote || actionExtra ? (
+        relevantPoints.length > 0 || onJumpToNote || actionExtra || (canMarkMastered && onMarkMastered) ? (
           <>
+            {canMarkMastered && onMarkMastered && (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={onMarkMastered}
+                className="gap-1 border-emerald-300/90 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/40 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+              >
+                <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                <span>一键标为已掌握</span>
+              </Button>
+            )}
             {relevantPoints.length > 0 && (
               <Button
                 variant="outline"

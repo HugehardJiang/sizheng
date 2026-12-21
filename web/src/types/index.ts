@@ -255,6 +255,7 @@ export interface CoursePrefs {
   examDate: string;
   lastSectionId: string;
   activeBank: BankFilter;
+  excludedChapterIds?: string[];
   updatedAtMs?: number;
 }
 

@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Eye, EyeOff, Folder, FolderOpen } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EASE_OUT, FOCUS_RING_INSET } from '../lib/motion';
@@ -19,6 +19,9 @@ interface SidebarTreeProps {
   records: Record<string, QuestionRecord>;
   selectedSectionId: string;
   onSelectSection: (sectionId: string) => void;
+  excludedChapterIds?: readonly string[];
+  onToggleExcludeChapter?: (chapterId: string) => void;
+  onResetExcludedChapters?: () => void;
 }
 
 const INDENT = 12;
@@ -65,7 +68,14 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
     records,
     selectedSectionId,
     onSelectSection,
+    excludedChapterIds,
+    onToggleExcludeChapter,
+    onResetExcludedChapters,
   }) => {
+    const excludedSet = useMemo(
+      () => new Set(excludedChapterIds ?? []),
+      [excludedChapterIds],
+    );
     const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>(() => {
       const init: Record<string, boolean> = {};
       for (const ch of chapters) init[ch.id] = true;
@@ -119,9 +129,11 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
           chTotal += total;
           chAttempted += attempted;
           chWrong += wrongCount;
-          grandTotal += total;
-          grandAttempted += attempted;
-          grandCorrect += correct;
+          if (!excludedSet.has(ch.id)) {
+            grandTotal += total;
+            grandAttempted += attempted;
+            grandCorrect += correct;
+          }
         }
 
         chMap.set(ch.id, { total: chTotal, attempted: chAttempted, wrongCount: chWrong });
@@ -140,7 +152,7 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
           correctShare,
         },
       };
-    }, [chapters, questionsBySection, records]);
+    }, [chapters, questionsBySection, records, excludedSet]);
 
     const allTotal =
       rawAllCount ??
@@ -241,6 +253,27 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
               </div>
             )}
 
+            {excludedSet.size > 0 && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                  <EyeOff aria-hidden="true" className="size-3 shrink-0" />
+                  <span className="truncate">已屏蔽 {excludedSet.size} 章</span>
+                </span>
+                {onResetExcludedChapters && (
+                  <button
+                    type="button"
+                    onClick={onResetExcludedChapters}
+                    className={cn(
+                      'shrink-0 cursor-pointer rounded px-1 font-medium underline-offset-2 hover:underline',
+                      FOCUS_RING_INSET,
+                    )}
+                  >
+                    恢复全部
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Overall mastery hairline edge */}
             <span
               aria-hidden="true"
@@ -263,49 +296,87 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
           <ul ref={listRef} className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-2.5">
             {chapters.map((ch) => {
               const isExpanded = expandedChapters[ch.id] ?? true;
+              const isExcluded = excludedSet.has(ch.id);
               const chStat = chapterStats.get(ch.id) ?? { total: 0, attempted: 0, wrongCount: 0 };
 
               return (
                 <li key={ch.id} className="list-none">
-                  <button
-                    type="button"
-                    data-tree-row=""
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleChapter(ch.id)}
-                    className={cn(
-                      'flex min-h-8 w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12.5px] font-medium text-zinc-800 transition-colors duration-150',
-                      'hover:bg-zinc-100/80 dark:text-zinc-200 dark:hover:bg-zinc-900/70',
-                      FOCUS_RING_INSET,
-                    )}
-                  >
-                    <ChevronRight
-                      aria-hidden="true"
+                  <div className="group/ch flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      data-tree-row=""
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleChapter(ch.id)}
                       className={cn(
-                        'size-3.5 shrink-0 text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] dark:text-zinc-500',
-                        isExpanded && 'rotate-90',
+                        'flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12.5px] font-medium transition-colors duration-150',
+                        isExcluded
+                          ? 'text-zinc-400 opacity-70 hover:bg-zinc-100/70 dark:text-zinc-500 dark:hover:bg-zinc-900/50'
+                          : 'text-zinc-800 hover:bg-zinc-100/80 dark:text-zinc-200 dark:hover:bg-zinc-900/70',
+                        FOCUS_RING_INSET,
                       )}
-                    />
-                    {isExpanded ? (
-                      <FolderOpen
+                    >
+                      <ChevronRight
                         aria-hidden="true"
-                        className="size-3.5 shrink-0 fill-zinc-400/15 text-zinc-500 dark:fill-zinc-500/20 dark:text-zinc-400"
+                        className={cn(
+                          'size-3.5 shrink-0 text-zinc-400 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] dark:text-zinc-500',
+                          isExpanded && 'rotate-90',
+                        )}
                       />
-                    ) : (
-                      <Folder
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 fill-zinc-400/15 text-zinc-500 dark:fill-zinc-500/20 dark:text-zinc-400"
-                      />
-                    )}
-                    <span className="min-w-0 flex-1 truncate">
-                      {ch.title}
-                      {ch.index > 0 && ch.subtitle ? ` ${ch.subtitle}` : ''}
-                    </span>
-                    {!isExpanded && chStat.total > 0 && (
-                      <span className="shrink-0 text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
-                        {chStat.attempted}/{chStat.total}
+                      {isExpanded ? (
+                        <FolderOpen
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 fill-zinc-400/15 text-zinc-500 dark:fill-zinc-500/20 dark:text-zinc-400"
+                        />
+                      ) : (
+                        <Folder
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 fill-zinc-400/15 text-zinc-500 dark:fill-zinc-500/20 dark:text-zinc-400"
+                        />
+                      )}
+                      <span className={cn('min-w-0 flex-1 truncate', isExcluded && 'line-through')}>
+                        {ch.title}
+                        {ch.index > 0 && ch.subtitle ? ` ${ch.subtitle}` : ''}
                       </span>
+                      {isExcluded ? (
+                        <span className="shrink-0 rounded bg-amber-100 px-1 py-0.2 text-[9px] font-semibold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                          屏蔽
+                        </span>
+                      ) : (
+                        !isExpanded &&
+                        chStat.total > 0 && (
+                          <span className="shrink-0 text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                            {chStat.attempted}/{chStat.total}
+                          </span>
+                        )
+                      )}
+                    </button>
+                    {onToggleExcludeChapter && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleExcludeChapter(ch.id)}
+                        aria-label={isExcluded ? `恢复「${ch.title}」` : `屏蔽「${ch.title}」`}
+                        aria-pressed={isExcluded}
+                        title={
+                          isExcluded
+                            ? '取消屏蔽（重新纳入模考与快刷范围）'
+                            : '屏蔽本章（不考内容，跳过模考与快刷）'
+                        }
+                        className={cn(
+                          'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-opacity duration-150',
+                          isExcluded
+                            ? 'text-amber-600 opacity-100 hover:bg-amber-100/80 dark:text-amber-400 dark:hover:bg-amber-500/20'
+                            : 'text-zinc-400 opacity-60 hover:bg-zinc-100 hover:text-zinc-700 hover:opacity-100 lg:opacity-0 lg:group-hover/ch:opacity-100 lg:focus-visible:opacity-100 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200',
+                          FOCUS_RING_INSET,
+                        )}
+                      >
+                        {isExcluded ? (
+                          <EyeOff aria-hidden="true" className="size-3.5" />
+                        ) : (
+                          <Eye aria-hidden="true" className="size-3.5" />
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </div>
 
                   <AnimatePresence initial={false}>
                     {isExpanded && (

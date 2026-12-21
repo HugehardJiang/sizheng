@@ -1,0 +1,176 @@
+export type ChangelogTag = '新增' | '优化' | '题库';
+
+export interface ChangelogHighlight {
+  tag: ChangelogTag;
+  text: string;
+}
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  highlights: ChangelogHighlight[];
+}
+
+/**
+ * 面向同学的累计更新日志（按版本倒序排列，只保留历史、永不删除旧条目）。
+ * 严禁写入管理后台、数据库运维、部署向导等仅管理员可见的内容。
+ */
+export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+  {
+    version: '1.8.0',
+    date: '2026-12-21',
+    title: '章节屏蔽、错题一键掌握与更新日志',
+    highlights: [
+      {
+        tag: '新增',
+        text: '章节范围屏蔽：支持按科目屏蔽不考章节，全真模考组卷、3 分钟智能快刷、错题复习与目录进度自动跳过已屏蔽章节，登录后支持多端云同步。',
+      },
+      {
+        tag: '新增',
+        text: '错题一键标为已掌握：刷题与错题重刷页题干顶部、答题解析区及错题列表卡片均支持一键标为「已掌握」（仍保留在历史错题档案中，随时可复盘）。',
+      },
+      {
+        tag: '新增',
+        text: '累计更新日志弹窗：每次版本更新后自动弹出一次，累计保留历史版本记录，隔几个版本回来也能一眼看清新增变化；随时可点击页脚版本号再次查看。',
+      },
+    ],
+  },
+  {
+    version: '1.7.0',
+    date: '2026-12-21',
+    title: '全尺寸自适应顶部栏',
+    highlights: [
+      {
+        tag: '优化',
+        text: '重构平板与半屏桌面端的顶部导航布局，彻底解决中等宽度下导航重叠与按钮裁切问题，机考倒计时常驻可见。',
+      },
+    ],
+  },
+  {
+    version: '1.6.0',
+    date: '2026-12-21',
+    title: '马原哲学题库与要点全面核校',
+    highlights: [
+      {
+        tag: '题库',
+        text: '全面审查马原导论至第三章 1,219 道题，批量修正 125 道题的错答、跨库冲突、重复选项、错别字与串题解析，同步订正 10 处背诵要点与口诀。',
+      },
+    ],
+  },
+  {
+    version: '1.5.2',
+    date: '2026-12-21',
+    title: '关键词护眼高亮配色',
+    highlights: [
+      {
+        tag: '新增',
+        text: '背诵要点、挖空自测与解析支持 5 套高对比度关键词高亮预设（暖黄荧光笔、薄荷绿、晴空蓝、柔玫粉、黑白极简），缓解长时间刷题视觉疲劳。',
+      },
+    ],
+  },
+  {
+    version: '1.5.0',
+    date: '2026-12-21',
+    title: '我的纠错进度追踪',
+    highlights: [
+      {
+        tag: '新增',
+        text: '提交错题报错后，处理结果（采纳修复 / 回复说明）自动在顶部横幅与账号抽屉提醒，支持「我的反馈」列表查看并一键重刷已修正题目。',
+      },
+    ],
+  },
+  {
+    version: '1.4.0',
+    date: '2026-12-20',
+    title: '题目讨论与错题投票',
+    highlights: [
+      {
+        tag: '新增',
+        text: '答完题后可查看或发表本题讨论、对已有错题反馈投票赞成/反对、举报不良评论，共同维护清爽学习氛围。',
+      },
+      {
+        tag: '优化',
+        text: '从旧版马原 / 习概 6 位同步码或备份迁入进度后，支持一键注册登录开启跨设备云同步。',
+      },
+    ],
+  },
+  {
+    version: '1.3.0',
+    date: '2026-12-20',
+    title: '移动端体验重构',
+    highlights: [
+      {
+        tag: '优化',
+        text: '精简手机端顶栏，新增底部「学习控制中心」抽屉与拇指友好型底部刷题操作栏。',
+      },
+    ],
+  },
+  {
+    version: '1.0.0',
+    date: '2026-12-20',
+    title: '马原 + 习概统一备考平台上线',
+    highlights: [
+      {
+        tag: '新增',
+        text: '合并马原与习概为一站式离线优先备考平台，支持账号多端实时云同步、全真 30 分钟分层模考、艾宾浩斯智能错题本与 ⌘K 全局搜题。',
+      },
+    ],
+  },
+];
+
+export const CURRENT_APP_VERSION: string = (
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__
+    ? __APP_VERSION__
+    : CHANGELOG_ENTRIES[0].version
+)
+  .trim()
+  .replace(/^v/i, '');
+
+export const LAST_SEEN_CHANGELOG_KEY = 'sizheng_v1_last_seen_changelog_version';
+
+function parseSemverParts(version: string): [number, number, number] {
+  const cleaned = version.trim().replace(/^v/i, '').split('-')[0] ?? '';
+  const parts = cleaned.split('.').map((p) => {
+    const n = Number.parseInt(p, 10);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  });
+  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+}
+
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemverParts(a);
+  const pb = parseSemverParts(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+export function loadLastSeenChangelogVersion(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LAST_SEEN_CHANGELOG_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastSeenChangelogVersion(version: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(LAST_SEEN_CHANGELOG_KEY, version.trim().replace(/^v/i, ''));
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
+
+export function isChangelogEntryNew(
+  entryVersion: string,
+  lastSeenVersion: string | null,
+  isFirstEntry: boolean,
+): boolean {
+  if (!lastSeenVersion) return isFirstEntry;
+  return compareSemver(entryVersion, lastSeenVersion) > 0;
+}

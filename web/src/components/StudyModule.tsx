@@ -157,6 +157,10 @@ interface StudyModuleProps {
   onTelemetryAnswer?: (meta: TelemetryAnswerMeta) => void;
   onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
   onToggleBookmark: (questionId: string) => void;
+  onMarkWrongMastered?: (questionId: string) => void;
+  excludedChapterIds?: readonly string[];
+  onToggleExcludeChapter?: (chapterId: string) => void;
+  onResetExcludedChapters?: () => void;
   disputedMap?: Record<string, DisputedQuestionInfo>;
   renderFeedbackAction?: (question: Question) => React.ReactNode;
   renderFeedbackFooter?: (question: Question) => React.ReactNode;
@@ -209,10 +213,18 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
     onTelemetryAnswer,
     onVoteQuestion,
     onToggleBookmark,
+    onMarkWrongMastered,
+    excludedChapterIds,
+    onToggleExcludeChapter,
+    onResetExcludedChapters,
     disputedMap,
     renderFeedbackAction,
     renderFeedbackFooter,
   }) => {
+    const excludedSet = useMemo(
+      () => new Set(excludedChapterIds ?? []),
+      [excludedChapterIds],
+    );
     const curatedBankMeta = useMemo(
       () =>
         banks.find(
@@ -440,8 +452,13 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
     };
 
     const handleQuickSprint = () => {
+      const scopedPool =
+        excludedSet.size > 0
+          ? allQuestions.filter((q) => !excludedSet.has(q.chapterId))
+          : allQuestions;
+      if (scopedPool.length === 0) return;
       setSprintQuestions(
-        buildQuickSprintQuestions(allQuestions, records, Date.now(), 10, telemetryMap),
+        buildQuickSprintQuestions(scopedPool, records, Date.now(), 10, telemetryMap),
       );
       onSprintActiveChange?.(true);
     };
@@ -506,6 +523,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
               onTelemetryAnswer={onTelemetryAnswer}
               onVoteQuestion={onVoteQuestion}
               onToggleBookmark={onToggleBookmark}
+              onMarkWrongMastered={onMarkWrongMastered}
               exitLabel="返回章节学习"
               onExit={() => {
                 setSprintQuestions(null);
@@ -594,6 +612,9 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
               records={records}
               selectedSectionId={currentInfo.section.id}
               onSelectSection={handleSelectSection}
+              excludedChapterIds={excludedChapterIds}
+              onToggleExcludeChapter={onToggleExcludeChapter}
+              onResetExcludedChapters={onResetExcludedChapters}
             />
 
             <div
@@ -619,12 +640,33 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                     records={records}
                     selectedSectionId={currentInfo.section.id}
                     onSelectSection={handleSelectSection}
+                    excludedChapterIds={excludedChapterIds}
+                    onToggleExcludeChapter={onToggleExcludeChapter}
+                    onResetExcludedChapters={onResetExcludedChapters}
                   />
                 </div>
               )}
 
               {/* Main Focus Area: 1 Mode at a Time */}
               <div className="min-w-0 space-y-4">
+                {excludedSet.has(currentInfo.chapter.id) && (
+                  <InlineAlert
+                    tone="info"
+                    title="本章当前已屏蔽（不会出现在模考与智能快刷中）"
+                    description="你仍可在此正常浏览背诵要点或单独练习本章题目。"
+                    action={
+                      onToggleExcludeChapter ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() => onToggleExcludeChapter(currentInfo.chapter.id)}
+                        >
+                          取消屏蔽
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     <SmoothTabs
@@ -799,6 +841,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                     onTelemetryAnswer={onTelemetryAnswer}
                     onVoteQuestion={onVoteQuestion}
                     onToggleBookmark={onToggleBookmark}
+                    onMarkWrongMastered={onMarkWrongMastered}
                     exitLabel={
                       effectiveSkipLow && practiceQuestions.length === 0
                         ? '关闭低价值过滤'

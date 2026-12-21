@@ -18,6 +18,8 @@ import type {
 } from '../types';
 import {
   MOCK_DURATION_SECONDS,
+  MOCK_MULTIPLE_TARGET,
+  MOCK_SINGLE_TARGET,
   type MockExamComposition,
   type MockExamSource,
   buildChapterBreakdown,
@@ -58,6 +60,9 @@ interface MockExamModuleProps {
   onCelebrate: () => void;
   onFinishExam: (record: MockExamRecord) => void;
   onTelemetryAnswers?: (items: TelemetryAnswerMeta[]) => void;
+  excludedChapterIds?: readonly string[];
+  onToggleExcludeChapter?: (chapterId: string) => void;
+  onResetExcludedChapters?: () => void;
 }
 
 type ExamPhase = 'lobby' | 'running' | 'report';
@@ -76,7 +81,16 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     onCelebrate,
     onFinishExam,
     onTelemetryAnswers,
+    excludedChapterIds,
+    onToggleExcludeChapter,
+    onResetExcludedChapters,
   }) => {
+    const excludedChapterSet = useMemo(
+      () => new Set(excludedChapterIds ?? []),
+      [excludedChapterIds],
+    );
+    const targetSingle = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
+    const targetMultiple = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
     const durationLimitSec = mockConfig?.durationSec ?? MOCK_DURATION_SECONDS;
     const singlePoints = mockConfig?.singlePoints ?? 1.5;
     const multiplePoints = mockConfig?.multiplePoints ?? 2.5;
@@ -226,7 +240,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         multipleTotal,
         multipleCorrect,
         score,
-        maxScore: 100,
+        maxScore: calculateExamScore(singleTotal, multipleTotal, singlePoints, multiplePoints),
         avgTimePerQuestionSec: answeredTotal > 0 ? Number((usedSec / answeredTotal).toFixed(1)) : 0,
         chapterStats: buildChapterBreakdown(qs, items, chapters),
         items,
@@ -309,21 +323,50 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           effectiveExamSource,
           records,
           mockConfig,
+          excludedChapterSet,
         ),
-      [banks, chapters, questions, curatedBank, effectiveExamSource, records, mockConfig],
+      [
+        banks,
+        chapters,
+        questions,
+        curatedBank,
+        effectiveExamSource,
+        records,
+        mockConfig,
+        excludedChapterSet,
+      ],
     );
 
-    const canExpandToAllDedup = useMemo(
+    const allDedupSummary = useMemo(
       () =>
-        effectiveExamSource !== 'all_dedup' &&
-        inspectMockPriorityPool(
-          { banks, chapters, questions, curatedBank },
-          'all_dedup',
-          records,
-          mockConfig,
-        ).canBuildFullPriorityExam,
-      [banks, chapters, questions, curatedBank, effectiveExamSource, records, mockConfig],
+        effectiveExamSource !== 'all_dedup'
+          ? inspectMockPriorityPool(
+              { banks, chapters, questions, curatedBank },
+              'all_dedup',
+              records,
+              mockConfig,
+              excludedChapterSet,
+            )
+          : prioritySummary,
+      [
+        effectiveExamSource,
+        banks,
+        chapters,
+        questions,
+        curatedBank,
+        records,
+        mockConfig,
+        excludedChapterSet,
+        prioritySummary,
+      ],
     );
+
+    const canExpandToAllDedup =
+      effectiveExamSource !== 'all_dedup' && allDedupSummary.canBuildFullPriorityExam;
+    const canExpandScopePool =
+      effectiveExamSource !== 'all_dedup' &&
+      allDedupSummary.effectiveSingleTarget + allDedupSummary.effectiveMultipleTarget >
+        prioritySummary.effectiveSingleTarget + prioritySummary.effectiveMultipleTarget;
 
     const recentQuestionIds = useMemo(
       () =>
@@ -341,6 +384,11 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     }, []);
 
     const startNewExam = () => {
+      if (
+        prioritySummary.effectiveSingleTarget + prioritySummary.effectiveMultipleTarget === 0
+      ) {
+        return;
+      }
       const generated = generateMockExam(
         { banks, chapters, questions, curatedBank },
         effectiveExamSource,
@@ -353,6 +401,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
             }
           : undefined,
         mockConfig,
+        excludedChapterSet,
       );
       timeSpentMsRef.current = {};
       optionChangedCountRef.current = {};
@@ -448,11 +497,26 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           examSource={effectiveExamSource}
           sourceOptions={sourceOptions}
           priorityMode={priorityMode}
+          chapters={chapters}
+          excludedChapterIds={excludedChapterIds ?? []}
+          targetSingle={targetSingle}
+          targetMultiple={targetMultiple}
+          effectiveSingle={prioritySummary.effectiveSingleTarget}
+          effectiveMultiple={prioritySummary.effectiveMultipleTarget}
+          effectiveMaxScore={calculateExamScore(
+            prioritySummary.effectiveSingleTarget,
+            prioritySummary.effectiveMultipleTarget,
+            singlePoints,
+            multiplePoints,
+          )}
           prioritySummary={prioritySummary}
           canExpandToAllDedup={canExpandToAllDedup}
+          canExpandScopePool={canExpandScopePool}
           examHistory={examHistory}
           onChangeSource={setExamSource}
           onTogglePriorityMode={handleTogglePriorityMode}
+          onToggleExcludeChapter={onToggleExcludeChapter}
+          onResetExcludedChapters={onResetExcludedChapters}
           onStartExam={startNewExam}
           onOpenHistory={openHistoryReport}
         />

@@ -63,8 +63,10 @@ interface ReviewModuleProps {
   onTelemetryAnswer?: (meta: TelemetryAnswerMeta) => void;
   onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
   onToggleBookmark: (questionId: string) => void;
-  onRemoveFromWrongBook: (questionId: string) => void;
+  onRemoveFromWrongBook: (questionId: string, options?: { silent?: boolean }) => void;
   onReturnToWrongBook: (questionId: string) => void;
+  excludedChapterIds?: readonly string[];
+  onResetExcludedChapters?: () => void;
   onDrillActiveChange?: (active: boolean) => void;
   disputedMap?: Record<string, DisputedQuestionInfo>;
   renderFeedbackAction?: (question: Question) => React.ReactNode;
@@ -97,6 +99,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     onToggleBookmark,
     onRemoveFromWrongBook,
     onReturnToWrongBook,
+    excludedChapterIds,
     onDrillActiveChange,
     disputedMap,
     renderFeedbackAction,
@@ -104,11 +107,38 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
   }) => {
     const [subTab, setSubTab] = useState<ReviewSubTab>('wrong');
     const [wrongView, setWrongView] = useState<WrongBookView>('active');
+    const [includeExcluded, setIncludeExcluded] = useState(false);
     const [chapterFilter, setChapterFilter] = useState<string>('all');
     const [bookmarkChapterFilter, setBookmarkChapterFilter] = useState<string>('all');
     const [bookmarkShowAnswers, setBookmarkShowAnswers] = useState(true);
     const [wrongShowAnswers, setWrongShowAnswers] = useState(true);
     const [multiScope, setMultiScope] = useState<MultiScope>('all');
+
+    const excludedChapterSet = useMemo(
+      () => new Set(excludedChapterIds ?? []),
+      [excludedChapterIds],
+    );
+
+    const hiddenWrongCount = useMemo(() => {
+      if (excludedChapterSet.size === 0 || includeExcluded) return 0;
+      let count = 0;
+      for (const q of questions) {
+        if (excludedChapterSet.has(q.chapterId) && records[q.id]?.inWrongBook) {
+          count += 1;
+        }
+      }
+      return count;
+    }, [questions, records, excludedChapterSet, includeExcluded]);
+
+    const scopedQuestions = useMemo(() => {
+      if (excludedChapterSet.size === 0 || includeExcluded) return questions;
+      return questions.filter((q) => !excludedChapterSet.has(q.chapterId));
+    }, [questions, excludedChapterSet, includeExcluded]);
+
+    const scopedChapters = useMemo(() => {
+      if (excludedChapterSet.size === 0 || includeExcluded) return chapters;
+      return chapters.filter((ch) => !excludedChapterSet.has(ch.id));
+    }, [chapters, excludedChapterSet, includeExcluded]);
 
     const [drillSession, setDrillSession] = useState<{
       title: string;
@@ -123,17 +153,17 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     }, [drillSession, onDrillActiveChange]);
 
     const wrongQuestions = useMemo(() => {
-      return questions
+      return scopedQuestions
         .filter((q) => {
           if (!records[q.id]?.inWrongBook) return false;
           if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
           return true;
         })
         .sort((a, b) => (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0));
-    }, [questions, records, chapterFilter]);
+    }, [scopedQuestions, records, chapterFilter]);
 
     const masteredWrongQuestions = useMemo(() => {
-      return questions
+      return scopedQuestions
         .filter((q) => {
           const rec = records[q.id];
           if (!rec || rec.wrongCount <= 0 || rec.inWrongBook) return false;
@@ -146,10 +176,10 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
           if (wb !== wa) return wb - wa;
           return (records[b.id]?.lastWrongAt ?? 0) - (records[a.id]?.lastWrongAt ?? 0);
         });
-    }, [questions, records, chapterFilter]);
+    }, [scopedQuestions, records, chapterFilter]);
 
     const allHistoricalWrongQuestions = useMemo(() => {
-      return questions
+      return scopedQuestions
         .filter((q) => {
           const rec = records[q.id];
           if (!rec || rec.wrongCount <= 0) return false;
@@ -162,19 +192,19 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
           if (actB !== actA) return actB - actA;
           return (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0);
         });
-    }, [questions, records, chapterFilter]);
+    }, [scopedQuestions, records, chapterFilter]);
 
     const redListQuestions = useMemo(
       () =>
-        questions
+        scopedQuestions
           .filter((q) => (records[q.id]?.wrongCount ?? 0) >= 2 && records[q.id]?.inWrongBook)
           .sort((a, b) => (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0)),
-      [questions, records],
+      [scopedQuestions, records],
     );
 
     const weakSections = useMemo(
-      () => computeWeakSections(chapters, questions, records).slice(0, 3),
-      [chapters, questions, records],
+      () => computeWeakSections(scopedChapters, scopedQuestions, records).slice(0, 3),
+      [scopedChapters, scopedQuestions, records],
     );
 
     const [nowTs, setNowTs] = useState(() => Date.now());
@@ -184,12 +214,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     }, []);
 
     const dueEbbinghaus = useMemo(() => {
-      return questions.filter((q) => isDueForEbbinghaus(records[q.id], nowTs));
-    }, [questions, records, nowTs]);
+      return scopedQuestions.filter((q) => isDueForEbbinghaus(records[q.id], nowTs));
+    }, [scopedQuestions, records, nowTs]);
 
     const allMultipleQuestions = useMemo(
-      () => questions.filter((q) => q.type === 'multiple'),
-      [questions],
+      () => scopedQuestions.filter((q) => q.type === 'multiple'),
+      [scopedQuestions],
     );
 
     const fiveOptMultipleCount = useMemo(
@@ -227,11 +257,14 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       });
     }, [allMultipleQuestions, effectiveMultiScope]);
 
-    const judgePool = useMemo(() => questions.filter((q) => q.type === 'judge'), [questions]);
+    const judgePool = useMemo(
+      () => scopedQuestions.filter((q) => q.type === 'judge'),
+      [scopedQuestions],
+    );
 
     const hardestTelemetryPool = useMemo(() => {
       if (!telemetryMap) return [];
-      return questions
+      return scopedQuestions
         .filter((q) => Boolean(telemetryMap[q.id]))
         .sort((a, b) => {
           const sa = telemetryMap[a.id]!;
@@ -240,11 +273,11 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
           return sb.n - sa.n;
         })
         .slice(0, 50);
-    }, [questions, telemetryMap]);
+    }, [scopedQuestions, telemetryMap]);
 
     const bookmarkedQuestions = useMemo(
-      () => questions.filter((q) => records[q.id]?.bookmarked),
-      [questions, records],
+      () => scopedQuestions.filter((q) => records[q.id]?.bookmarked),
+      [scopedQuestions, records],
     );
 
     const bookmarkedChapterIds = useMemo(() => {
@@ -266,7 +299,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
 
     const handleClearWrongBook = () => {
       for (const q of wrongQuestions) {
-        onRemoveFromWrongBook(q.id);
+        onRemoveFromWrongBook(q.id, { silent: true });
       }
     };
 
@@ -294,6 +327,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
             onTelemetryAnswer={onTelemetryAnswer}
             onVoteQuestion={onVoteQuestion}
             onToggleBookmark={onToggleBookmark}
+            onMarkWrongMastered={onRemoveFromWrongBook}
             onExit={() => {
               setDrillSession(null);
               setNowTs(Date.now());
@@ -521,22 +555,47 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                   </p>
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-zinc-200/70 pt-3 dark:border-zinc-800/80">
-                    <select
-                      aria-label="按章节筛选错题"
-                      value={chapterFilter}
-                      onChange={(e) => setChapterFilter(e.target.value)}
-                      className={cn(
-                        'h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
-                        FOCUS_RING,
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="按章节筛选错题"
+                        value={chapterFilter}
+                        onChange={(e) => setChapterFilter(e.target.value)}
+                        className={cn(
+                          'h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
+                          FOCUS_RING,
+                        )}
+                      >
+                        <option value="all">全部章节</option>
+                        {scopedChapters.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.title} {ch.index > 0 ? ch.subtitle : ''}
+                          </option>
+                        ))}
+                      </select>
+
+                      {excludedChapterSet.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setIncludeExcluded((prev) => !prev)}
+                          className={cn(
+                            'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors',
+                            includeExcluded
+                              ? 'border-zinc-300 bg-zinc-100 text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+                              : 'border-amber-200/90 bg-amber-50/70 text-amber-800 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200',
+                            FOCUS_RING,
+                          )}
+                        >
+                          {includeExcluded ? (
+                            <span>正在含屏蔽章节（点此隐藏）</span>
+                          ) : (
+                            <span>
+                              已隐藏 {excludedChapterSet.size} 个屏蔽章
+                              {hiddenWrongCount > 0 ? `（${hiddenWrongCount} 错题）` : ''} · 临时显示
+                            </span>
+                          )}
+                        </button>
                       )}
-                    >
-                      <option value="all">全部章节</option>
-                      {chapters.map((ch) => (
-                        <option key={ch.id} value={ch.id}>
-                          {ch.title} {ch.index > 0 ? ch.subtitle : ''}
-                        </option>
-                      ))}
-                    </select>
+                    </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -764,14 +823,14 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                                   重刷
                                 </Button>
                                 <Button
-                                  variant="ghost"
-                                  size="icon"
+                                  variant="outline"
+                                  size="xs"
                                   onClick={() => onRemoveFromWrongBook(q.id)}
-                                  aria-label="标为已掌握"
-                                  title="标为已掌握（保留在历史错题中）"
-                                  className="size-7 text-zinc-400 hover:text-emerald-600 dark:text-zinc-500 dark:hover:text-emerald-400"
+                                  title="移出待攻克队列（保留在已掌握历史错题档案中）"
+                                  className="gap-1 border-emerald-200/90 text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 dark:border-emerald-500/35 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
                                 >
-                                  <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                                  <CheckCircle2 aria-hidden="true" className="size-3" />
+                                  <span>标为已掌握</span>
                                 </Button>
                               </>
                             }

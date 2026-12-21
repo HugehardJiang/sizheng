@@ -218,6 +218,9 @@ export function getCoursePrefs(courseId: CourseId): CoursePrefs {
         : cfg.getDefaultExamDate(),
     lastSectionId: existing?.lastSectionId || cfg.defaultSectionId,
     activeBank: existing?.activeBank || cfg.defaultBankFilter,
+    excludedChapterIds: Array.isArray(existing?.excludedChapterIds)
+      ? existing.excludedChapterIds
+      : [],
     updatedAtMs: existing?.updatedAtMs,
   };
 }
