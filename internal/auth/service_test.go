@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"sizheng/internal/httpx"
 	"sizheng/internal/store"
@@ -148,5 +149,34 @@ func TestAuthLifecycleAndSecurityInvariants(t *testing.T) {
 	_ = json.Unmarshal(bannedRec.Body.Bytes(), &meResp)
 	if meResp.Authenticated {
 		t.Fatal("expected banned user's session to be revoked immediately")
+	}
+}
+
+func TestInvalidateLocalCachesEvictOnlyL1(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "local_cache.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	svc := NewService(st, httpx.DefaultIPExtractor())
+	sess := AuthSession{
+		TokenHash: "hash-a",
+		ExpiresAt: time.Now().Add(time.Hour).UnixMilli(),
+		User:      UserDTO{ID: 42, Username: "alice", Role: "user"},
+	}
+	svc.cache.Set(sess.TokenHash, sess)
+	if _, ok := svc.cache.Get("hash-a"); !ok {
+		t.Fatal("expected cached session before local eviction")
+	}
+	svc.InvalidateLocalTokenCache("hash-a")
+	if _, ok := svc.cache.Get("hash-a"); ok {
+		t.Fatal("expected token evicted by InvalidateLocalTokenCache")
+	}
+
+	svc.cache.Set(sess.TokenHash, sess)
+	svc.InvalidateLocalUserCache(42)
+	if _, ok := svc.cache.Get("hash-a"); ok {
+		t.Fatal("expected user session evicted by InvalidateLocalUserCache")
 	}
 }

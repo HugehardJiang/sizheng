@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchCurrentUser, logoutAccount, type UserDTO } from '../../api';
+import { resetLocalUserSessionData } from '../../db';
 import { AuthContext, type AuthContextValue } from './AuthContext';
 
 export interface AuthProviderProps {
@@ -9,6 +10,16 @@ export interface AuthProviderProps {
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [user, setUser] = useState<UserDTO | null>(null);
   const [loading, setLoading] = useState(true);
+  const beforeLogoutRef = useRef<(() => Promise<void>) | null>(null);
+
+  const registerBeforeLogout = useCallback((fn: () => Promise<void>) => {
+    beforeLogoutRef.current = fn;
+    return () => {
+      if (beforeLogoutRef.current === fn) {
+        beforeLogoutRef.current = null;
+      }
+    };
+  }, []);
 
   const refreshUser = useCallback(async (): Promise<UserDTO | null> => {
     try {
@@ -47,9 +58,24 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   }, []);
 
   const logout = useCallback(async () => {
+    // Best-effort flush of pending dirty records before invalidating the session cookie.
+    const flushFn = beforeLogoutRef.current;
+    if (flushFn) {
+      try {
+        await Promise.race([
+          flushFn(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // Never block logout on transient network errors
+      }
+    }
     try {
       await logoutAccount();
+    } catch {
+      // Proceed with local cleanup even if server session is already gone
     } finally {
+      await resetLocalUserSessionData().catch(() => undefined);
       setUser(null);
     }
   }, []);
@@ -63,8 +89,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       refreshUser,
       setUser,
       logout,
+      registerBeforeLogout,
     }),
-    [user, loading, refreshUser, logout],
+    [user, loading, refreshUser, logout, registerBeforeLogout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -13,6 +13,7 @@ import {
   getDirtyQueue,
   loadSyncMeta,
   onDirtyQueueChange,
+  resetLocalUserSessionData,
   saveMultipleVaultKeys,
   saveSyncMeta,
   type DirtyQueueItem,
@@ -54,6 +55,7 @@ export function useCloudDeltaSync(userOverride?: UserDTO | null): CloudDeltaSync
   const runSync = useCallback(async (opts: { fullMerge?: boolean; keepalive?: boolean } = {}) => {
     const activeUser = userRef.current;
     if (!activeUser) return;
+    const targetUserId = activeUser.id;
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setStatus('offline');
@@ -71,19 +73,30 @@ export function useCloudDeltaSync(userOverride?: UserDTO | null): CloudDeltaSync
 
     try {
       const meta = loadSyncMeta();
-      const isNewAccountOrFirstLogin =
-        opts.fullMerge || meta.userId !== activeUser.id || meta.lastSyncSeq <= 0;
-      const lastSyncSeq = isNewAccountOrFirstLogin ? 0 : meta.lastSyncSeq;
-
-      const queuedItems: DirtyQueueItem[] = await getDirtyQueue();
+      const switchedAccount = meta.userId !== null && meta.userId !== targetUserId;
+      let isFirstGuestMerge = false;
+      let lastSyncSeq = meta.lastSyncSeq;
+      let queuedItems: DirtyQueueItem[] = [];
       const sentTimestamps = new Map<string, number>();
-      for (const item of queuedItems) {
-        sentTimestamps.set(item.key, item.updatedAtMs);
-      }
+      let payload: ReturnType<typeof buildDeltaPayloadFromQueue>;
 
-      const payload = isNewAccountOrFirstLogin
-        ? buildFullDeltaPayload()
-        : buildDeltaPayloadFromQueue(queuedItems);
+      if (switchedAccount) {
+        // Account A -> Account B switch without clean logout: wipe A's local state & DEKs first,
+        // then pull only B's cloud data so A's data never leaks into B.
+        await resetLocalUserSessionData();
+        lastSyncSeq = 0;
+        payload = {};
+      } else {
+        isFirstGuestMerge = opts.fullMerge || meta.userId === null || meta.lastSyncSeq <= 0;
+        lastSyncSeq = isFirstGuestMerge ? 0 : meta.lastSyncSeq;
+        queuedItems = await getDirtyQueue();
+        for (const item of queuedItems) {
+          sentTimestamps.set(item.key, item.updatedAtMs);
+        }
+        payload = isFirstGuestMerge
+          ? buildFullDeltaPayload()
+          : buildDeltaPayloadFromQueue(queuedItems);
+      }
 
       const res = await syncCloudDelta(
         {
@@ -92,6 +105,11 @@ export function useCloudDeltaSync(userOverride?: UserDTO | null): CloudDeltaSync
         },
         { keepalive: opts.keepalive },
       );
+
+      // Discard stale in-flight response if the user logged out or switched accounts mid-request.
+      if (userRef.current?.id !== targetUserId) {
+        return;
+      }
 
       // Only clear keys that were not modified again while the sync request was in flight
       if (queuedItems.length > 0) {
@@ -108,13 +126,13 @@ export function useCloudDeltaSync(userOverride?: UserDTO | null): CloudDeltaSync
         }
       }
 
-      applyRemoteSyncDeltas(res.deltas, res.ackSeq, activeUser.id);
+      applyRemoteSyncDeltas(res.deltas, res.ackSeq, targetUserId);
 
       const now = Date.now();
       saveSyncMeta({
         lastSyncSeq: res.ackSeq,
         lastSyncedAtMs: now,
-        userId: activeUser.id,
+        userId: targetUserId,
       });
       setLastSyncedAt(now);
       setStatus('synced');
@@ -167,9 +185,15 @@ export function useCloudDeltaSync(userOverride?: UserDTO | null): CloudDeltaSync
     }, 0);
 
     const controller = new AbortController();
+    const expectedUserId = user.id;
     fetchVaultEntitlements(controller.signal)
       .then((res) => {
-        if (!controller.signal.aborted && res.rawKeys && Object.keys(res.rawKeys).length > 0) {
+        if (
+          !controller.signal.aborted &&
+          userRef.current?.id === expectedUserId &&
+          res.rawKeys &&
+          Object.keys(res.rawKeys).length > 0
+        ) {
           saveMultipleVaultKeys(res.rawKeys);
         }
       })
@@ -180,6 +204,25 @@ export function useCloudDeltaSync(userOverride?: UserDTO | null): CloudDeltaSync
       controller.abort();
     };
   }, [user]);
+
+  // Flush pending local changes right before logout invalidates the session cookie
+  useEffect(() => {
+    const register = auth.registerBeforeLogout;
+    if (!register) return undefined;
+    return register(async () => {
+      if (!userRef.current) return;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      const meta = loadSyncMeta();
+      if (meta.userId !== userRef.current.id) return;
+      const queued = await getDirtyQueue().catch(() => []);
+      if (queued.length > 0) {
+        await runSyncRef.current({ keepalive: true });
+      }
+    });
+  }, [auth.registerBeforeLogout]);
 
   // Subscribe to local IndexedDB dirty_queue changes
   useEffect(() => {

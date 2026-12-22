@@ -18,6 +18,25 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.9.0',
+    date: '2026-12-22',
+    title: '模考计时防误退与数据同步加固',
+    highlights: [
+      {
+        tag: '优化',
+        text: '优化全真模考倒计时机制，彻底解决切题时倒计时偶发停顿的问题；考试进行中切换页面、科目或刷新浏览器时新增确认提醒，避免误触丢卷。',
+      },
+      {
+        tag: '优化',
+        text: '完善进度备份与恢复体验：导出 JSON 现完整包含双科自定义笔记，通过备份文件或 6 位同步码恢复进度后将自动排队上传云端。',
+      },
+      {
+        tag: '优化',
+        text: '加强退出登录与多账号切换时的本地进度及私密资料隔离，并改善浏览器缓存满载时的本地进度合并一致性。',
+      },
+    ],
+  },
+  {
     version: '1.8.1',
     date: '2026-12-21',
     title: '章节屏蔽细化到小节',

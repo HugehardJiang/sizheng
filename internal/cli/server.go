@@ -320,7 +320,13 @@ func NewAppServer(ctx context.Context, cfg ServerConfig) (*AppServer, error) {
 				return rt.Errata.RefreshAll(c)
 			},
 			SetSetupOpen: func(open bool) {
-				app.Setup.SetOpen(open)
+				if open {
+					app.Setup.ReloadTokenFromConfig()
+					app.Setup.SetOpen(true)
+				} else {
+					app.Setup.SetOpen(false)
+					app.Setup.SetToken("")
+				}
 			},
 		})
 		if err != nil {
@@ -606,12 +612,12 @@ func handleRuntimePubSubEvent(rt *ServerRuntime, payload string) {
 		rt.Community.InvalidateCourseCounts(course)
 	case strings.HasPrefix(payload, "session:revoke:"):
 		if uid, err := strconv.ParseInt(strings.TrimPrefix(payload, "session:revoke:"), 10, 64); err == nil && uid > 0 {
-			rt.Auth.InvalidateUserCache(uid)
+			rt.Auth.InvalidateLocalUserCache(uid)
 		}
 	case strings.HasPrefix(payload, "session:revoke_token:"):
 		tok := strings.TrimPrefix(payload, "session:revoke_token:")
 		if tok != "" {
-			rt.Auth.InvalidateTokenCache(tok)
+			rt.Auth.InvalidateLocalTokenCache(tok)
 		}
 	}
 }
@@ -769,6 +775,9 @@ func runServe(cfg ServerConfig) error {
 	cnt, rawB, brB, _ := app.Assets.Stats()
 	log.Printf("[INFO] sizheng %s listening on http://%s (db=%s [%s], redis=%v, needsSetup=%v, storage=zstd-snapshot, assets=%d, raw=%.1fKiB, br=%.1fKiB)",
 		Version, addr, rt.Store.Driver(), rt.Store.MaskedTarget(), rt.Cache.Enabled(), app.Setup.IsOpen(), cnt, float64(rawB)/1024, float64(brB)/1024)
+	if app.Setup.IsOpen() && app.Setup.RequiresToken() {
+		log.Printf("[SETUP] 图形化配置向导已开放，一次性初始化凭证 (Setup Token): %s", app.Setup.SetupToken())
+	}
 
 	errCh := make(chan error, 1)
 	go func() {

@@ -194,7 +194,18 @@ func (s *Service) InvalidateTokenCache(tokenHash string) {
 	s.cache.Delete(tokenHash)
 }
 
-// InvalidateUserCache immediately evicts all cached sessions for userID.
+// InvalidateLocalTokenCache evicts only this process's L1 cache entry for tokenHash without publishing to Redis.
+func (s *Service) InvalidateLocalTokenCache(tokenHash string) {
+	s.cache.Delete(tokenHash)
+}
+
+// InvalidateLocalUserCache evicts only this process's L1 session cache entries for userID without publishing to Redis.
+// MUST be called by Redis Pub/Sub subscribers to prevent infinite session:revoke re-publish loops.
+func (s *Service) InvalidateLocalUserCache(userID int64) {
+	s.cache.DeleteByUser(userID)
+}
+
+// InvalidateUserCache immediately evicts all cached sessions for userID and broadcasts across Redis nodes.
 func (s *Service) InvalidateUserCache(userID int64) {
 	s.cache.DeleteByUser(userID)
 	if s.useRedisSessionCache() {

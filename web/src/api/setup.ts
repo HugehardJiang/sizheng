@@ -25,6 +25,7 @@ export interface SetupCurrentConfig {
 export interface SetupStatusResponse {
   ok: true;
   needsSetup: boolean;
+  tokenRequired?: boolean;
   current: SetupCurrentConfig;
 }
 
@@ -49,6 +50,7 @@ export interface SetupTestRequest {
   redisPort?: number;
   redisPassword?: string;
   redisDb?: number;
+  setupToken?: string;
 }
 
 export interface SetupTestResponse {

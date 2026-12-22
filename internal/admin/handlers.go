@@ -90,6 +90,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/admin/reports/{id}/resolve", wrap(h.handleResolveReport))
 	mux.Handle("GET /api/v1/admin/patches", wrap(h.handleListPatches))
 	mux.Handle("POST /api/v1/admin/patches", wrap(h.handleUpsertPatch))
+	mux.Handle("POST /api/v1/admin/patches/prune", wrap(h.handlePrunePatches))
 	mux.Handle("DELETE /api/v1/admin/patches/{qid}", wrap(h.handleDeletePatch))
 
 	// Dynamic vault passcodes & DEK status/import
@@ -261,6 +262,31 @@ func (h *Handler) handleDeletePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteOK(w, map[string]any{"ok": true})
+}
+
+func (h *Handler) handlePrunePatches(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		MaxPatchVersion int64  `json:"maxPatchVersion"`
+		CourseID        string `json:"courseId"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req, 4096); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+	if req.MaxPatchVersion <= 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "validation_error", "maxPatchVersion 必须为正整数")
+		return
+	}
+	deleted, err := h.errata.PrunePatchesUpTo(r.Context(), req.MaxPatchVersion, strings.TrimSpace(req.CourseID))
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	httpx.WriteOK(w, map[string]any{
+		"ok":              true,
+		"deleted":         deleted,
+		"maxPatchVersion": req.MaxPatchVersion,
+	})
 }
 
 func (h *Handler) handleListVaultKeys(w http.ResponseWriter, r *http.Request) {

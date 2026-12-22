@@ -335,6 +335,11 @@ func cmdSetup(args []string) error {
 			fmt.Println("向导状态: LOCKED (Web /api/v1/setup/* 返回 404)")
 		} else {
 			fmt.Println("向导状态: OPEN (访问站点首页将自动弹出图形化配置向导)")
+			if tok := strings.TrimSpace(m["SIZHENG_SETUP_TOKEN"]); tok != "" {
+				fmt.Printf("初始化凭证 (Setup Token): %s\n", tok)
+			} else {
+				fmt.Println("初始化凭证: 未写入配置文件（如已启用保护，请查看服务启动日志或执行 sizheng setup reset 生成新凭证）")
+			}
 		}
 		fmt.Printf("存储引擎: %s | Redis: %v\n", driver, redisEnabled)
 		return nil
@@ -349,8 +354,10 @@ func cmdSetup(args []string) error {
 			return err
 		}
 		_ = *yes || *yShort
+		token := setup.GenerateSetupToken()
 		if err := setup.UpdateEnvFile(*cfgPath, map[string]string{
 			"SIZHENG_SETUP_LOCKED": "0",
+			"SIZHENG_SETUP_TOKEN":  token,
 		}); err != nil {
 			return fmt.Errorf("更新配置文件失败: %w", err)
 		}
@@ -358,12 +365,13 @@ func cmdSetup(args []string) error {
 		fmt.Println("==========================================")
 		fmt.Println("  图形化初始化配置向导已重新开放")
 		fmt.Printf("  配置文件: %s (SIZHENG_SETUP_LOCKED=0)\n", *cfgPath)
+		fmt.Printf("  一次性初始化凭证 (Setup Token): %s\n", token)
 		if notified {
 			fmt.Println("  在线服务: 已通过控制通道毫秒级热解锁，无需重启服务")
 		} else {
 			fmt.Println("  在线服务: 未检测到运行中的控制通道（下次启动服务时将自动开放）")
 		}
-		fmt.Println("  请打开站点首页完成数据库/Redis 配置；保存后入口将再次自动锁定为 404。")
+		fmt.Println("  请打开站点首页并输入上方初始化凭证完成配置；保存后入口将再次自动锁定为 404。")
 		fmt.Println("==========================================")
 		return nil
 
@@ -376,6 +384,7 @@ func cmdSetup(args []string) error {
 		}
 		if err := setup.UpdateEnvFile(*cfgPath, map[string]string{
 			"SIZHENG_SETUP_LOCKED": "1",
+			"SIZHENG_SETUP_TOKEN":  "",
 		}); err != nil {
 			return fmt.Errorf("更新配置文件失败: %w", err)
 		}

@@ -57,10 +57,26 @@ func TestSetupWizardHotSwapResetAndAdminBootstrapInvariant(t *testing.T) {
 		t.Fatalf("expected hasAdmin=false initially, got %+v", stResp)
 	}
 
-	// 3. POST /api/v1/setup/test -> 200 ok=true
-	testRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(testRec, httptest.NewRequest(http.MethodPost, "/api/v1/setup/test",
+	// Capture one-time setup token generated when SetupOpen=true
+	initToken := app.Setup.SetupToken()
+	if initToken == "" {
+		t.Fatal("expected non-empty one-time setup token when SetupOpen=true")
+	}
+
+	// 3. POST /api/v1/setup/test without token MUST return 403
+	unauthRec := httptest.NewRecorder()
+	app.Handler.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodPost, "/api/v1/setup/test",
 		bytes.NewBufferString(`{"dbDriver":"sqlite","redisEnabled":false}`)))
+	if unauthRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without setup token, got %d: %s", unauthRec.Code, unauthRec.Body.String())
+	}
+
+	// 3b. POST /api/v1/setup/test with valid X-Setup-Token -> 200 ok=true
+	testReq := httptest.NewRequest(http.MethodPost, "/api/v1/setup/test",
+		bytes.NewBufferString(`{"dbDriver":"sqlite","redisEnabled":false}`))
+	testReq.Header.Set("X-Setup-Token", initToken)
+	testRec := httptest.NewRecorder()
+	app.Handler.ServeHTTP(testRec, testReq)
 	if testRec.Code != http.StatusOK {
 		t.Fatalf("setup test expected 200, got %d: %s", testRec.Code, testRec.Body.String())
 	}
@@ -77,8 +93,10 @@ func TestSetupWizardHotSwapResetAndAdminBootstrapInvariant(t *testing.T) {
 
 	// 4. POST /api/v1/setup/apply -> hot-swaps runtime, creates initial admin + vault passcode, locks setup!
 	applyBody := `{"dbDriver":"sqlite","redisEnabled":false,"adminUsername":"initadmin","adminPassword":"AdminPass123","initialVaultCode":"WIZARD26","initialVaultScope":"all","legacyXigaiOrigin":"http://127.0.0.1:17891"}`
+	apReq := httptest.NewRequest(http.MethodPost, "/api/v1/setup/apply", bytes.NewBufferString(applyBody))
+	apReq.Header.Set("X-Setup-Token", initToken)
 	apRec := httptest.NewRecorder()
-	app.Handler.ServeHTTP(apRec, httptest.NewRequest(http.MethodPost, "/api/v1/setup/apply", bytes.NewBufferString(applyBody)))
+	app.Handler.ServeHTTP(apRec, apReq)
 	if apRec.Code != http.StatusOK {
 		t.Fatalf("setup apply expected 200, got %d: %s", apRec.Code, apRec.Body.String())
 	}
@@ -145,8 +163,15 @@ func TestSetupWizardHotSwapResetAndAdminBootstrapInvariant(t *testing.T) {
 		t.Fatalf("cli setup status failed: %v", err)
 	}
 
+	resetToken := app.Setup.SetupToken()
+	if resetToken == "" || resetToken == initToken {
+		t.Fatalf("expected rotated non-empty setup token after reset (init=%q reset=%q)", initToken, resetToken)
+	}
+
+	stReq2 := httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil)
+	stReq2.Header.Set("X-Setup-Token", resetToken)
 	stRec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(stRec2, httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil))
+	app.Handler.ServeHTTP(stRec2, stReq2)
 	if stRec2.Code != http.StatusOK {
 		t.Fatalf("expected 200 immediately after live CLI setup reset, got %d", stRec2.Code)
 	}
@@ -159,9 +184,11 @@ func TestSetupWizardHotSwapResetAndAdminBootstrapInvariant(t *testing.T) {
 	}
 
 	// 6. Attempt to create a SECOND admin via /api/v1/setup/apply MUST be refused (adminCreated=false)!
+	apReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/setup/apply",
+		bytes.NewBufferString(`{"dbDriver":"sqlite","redisEnabled":false,"adminUsername":"hackeradmin","adminPassword":"HackerPass123"}`))
+	apReq2.Header.Set("X-Setup-Token", resetToken)
 	apRec2 := httptest.NewRecorder()
-	app.Handler.ServeHTTP(apRec2, httptest.NewRequest(http.MethodPost, "/api/v1/setup/apply",
-		bytes.NewBufferString(`{"dbDriver":"sqlite","redisEnabled":false,"adminUsername":"hackeradmin","adminPassword":"HackerPass123"}`)))
+	app.Handler.ServeHTTP(apRec2, apReq2)
 	if apRec2.Code != http.StatusOK {
 		t.Fatalf("re-apply failed %d: %s", apRec2.Code, apRec2.Body.String())
 	}

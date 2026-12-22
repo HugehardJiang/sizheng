@@ -2,10 +2,14 @@ package setup
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,6 +101,7 @@ type SetupRequest struct {
 	InitialVaultScope  string `json:"initialVaultScope"`
 	LegacyMayuanOrigin string `json:"legacyMayuanOrigin"`
 	LegacyXigaiOrigin  string `json:"legacyXigaiOrigin"`
+	SetupToken         string `json:"setupToken,omitempty"`
 }
 
 // RuntimeCallbacks connects setup.Service with the live AppServer without import cycles.
@@ -123,8 +128,19 @@ type CurrentRawState struct {
 type Service struct {
 	configPath string
 	locked     atomic.Bool
+	tokenMu    sync.RWMutex
+	setupToken string
 	applyMu    sync.Mutex
 	cb         RuntimeCallbacks
+}
+
+// GenerateSetupToken creates a random 16-character uppercase hex one-time setup token.
+func GenerateSetupToken() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return strings.ToUpper(fmt.Sprintf("%016X", time.Now().UnixNano()))
+	}
+	return strings.ToUpper(hex.EncodeToString(buf[:]))
 }
 
 // NewService creates a setup Service with initial lock state and persistence config path.
@@ -134,7 +150,84 @@ func NewService(configPath string, initiallyOpen bool, cb RuntimeCallbacks) *Ser
 		cb:         cb,
 	}
 	s.locked.Store(!initiallyOpen)
+	if initiallyOpen {
+		tok := strings.TrimSpace(os.Getenv("SIZHENG_SETUP_TOKEN"))
+		if tok == "" && s.configPath != "" {
+			if m, err := ParseEnvFile(s.configPath); err == nil {
+				tok = strings.TrimSpace(m["SIZHENG_SETUP_TOKEN"])
+			}
+		}
+		if tok == "" {
+			tok = GenerateSetupToken()
+			if s.configPath != "" {
+				_ = UpdateEnvFile(s.configPath, map[string]string{
+					"SIZHENG_SETUP_TOKEN": tok,
+				})
+			}
+		}
+		s.setupToken = strings.ToUpper(tok)
+	}
 	return s
+}
+
+// SetToken replaces the active one-time setup token (empty disables token requirement).
+func (s *Service) SetToken(token string) {
+	if s == nil {
+		return
+	}
+	s.tokenMu.Lock()
+	s.setupToken = strings.ToUpper(strings.TrimSpace(token))
+	s.tokenMu.Unlock()
+}
+
+// SetupToken returns the active one-time setup token (for startup banner logging only; never expose over HTTP).
+func (s *Service) SetupToken() string {
+	if s == nil {
+		return ""
+	}
+	s.tokenMu.RLock()
+	defer s.tokenMu.RUnlock()
+	return s.setupToken
+}
+
+// RequiresToken reports whether setup endpoints currently require a one-time token.
+func (s *Service) RequiresToken() bool {
+	return s.SetupToken() != ""
+}
+
+// VerifyToken checks got against the active one-time setup token using constant-time comparison.
+func (s *Service) VerifyToken(got string) bool {
+	expected := s.SetupToken()
+	if expected == "" {
+		return true
+	}
+	cand := strings.ToUpper(strings.TrimSpace(got))
+	if len(cand) != len(expected) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(cand), []byte(expected)) == 1
+}
+
+// ReloadTokenFromConfig loads SIZHENG_SETUP_TOKEN from configPath (generating a fresh token if missing).
+func (s *Service) ReloadTokenFromConfig() {
+	if s == nil {
+		return
+	}
+	tok := ""
+	if s.configPath != "" {
+		if m, err := ParseEnvFile(s.configPath); err == nil {
+			tok = strings.TrimSpace(m["SIZHENG_SETUP_TOKEN"])
+		}
+	}
+	if tok == "" {
+		tok = GenerateSetupToken()
+		if s.configPath != "" {
+			_ = UpdateEnvFile(s.configPath, map[string]string{
+				"SIZHENG_SETUP_TOKEN": tok,
+			})
+		}
+	}
+	s.SetToken(tok)
 }
 
 // IsOpen reports whether the web Setup Wizard is currently open (needsSetup == true).
@@ -512,6 +605,7 @@ func (s *Service) Apply(ctx context.Context, req SetupRequest) (*ApplyOutcome, e
 	if s.configPath != "" {
 		updates := map[string]string{
 			"SIZHENG_SETUP_LOCKED":    "1",
+			"SIZHENG_SETUP_TOKEN":     "",
 			"SIZHENG_DB":              target.SQLitePath,
 			"SIZHENG_MYSQL_DSN":       "",
 			"SIZHENG_DB_MAX_OPEN":     strconv.Itoa(target.DBMaxOpen),
@@ -533,6 +627,7 @@ func (s *Service) Apply(ctx context.Context, req SetupRequest) (*ApplyOutcome, e
 	}
 
 	// Permanently lock web setup endpoints (until `sizheng setup reset` is run via CLI).
+	s.SetToken("")
 	s.locked.Store(true)
 	return &outcome, nil
 }
@@ -543,3 +638,6 @@ func roundMs(d time.Duration) float64 {
 
 // ErrSetupLocked is returned when setup endpoints are invoked while locked.
 var ErrSetupLocked = errors.New("初始化配置已锁定")
+
+// ErrInvalidSetupToken is returned when the one-time setup token is missing or invalid.
+var ErrInvalidSetupToken = errors.New("初始化凭证无效或已过期，请在服务器终端运行 sizheng setup status 查看")

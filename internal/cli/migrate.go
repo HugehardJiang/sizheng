@@ -64,11 +64,18 @@ func MigrateSQLiteToMySQL(ctx context.Context, sqlitePath, mysqlDSN string, out 
 		return count, nil
 	}
 
-	// 1. users
+	// 1. users & community governance meta
 	if _, err := copyTable("users",
 		`SELECT id, username, display_name, email, password_hash, role, banned, trust_level, sync_seq, created_at_ms, updated_at_ms FROM users ORDER BY id ASC`,
 		`INSERT IGNORE INTO users (id, username, display_name, email, password_hash, role, banned, trust_level, sync_seq, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		11,
+	); err != nil {
+		return err
+	}
+	if _, err := copyTable("user_community_meta",
+		`SELECT user_id, pledge_accepted_at_ms, abuse_strikes, cooldown_until_ms, vote_history, updated_at_ms FROM user_community_meta`,
+		`INSERT INTO user_community_meta (user_id, pledge_accepted_at_ms, abuse_strikes, cooldown_until_ms, vote_history, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE pledge_accepted_at_ms=VALUES(pledge_accepted_at_ms), abuse_strikes=VALUES(abuse_strikes), cooldown_until_ms=VALUES(cooldown_until_ms), vote_history=VALUES(vote_history), updated_at_ms=VALUES(updated_at_ms)`,
+		6,
 	); err != nil {
 		return err
 	}
@@ -221,10 +228,24 @@ func MigrateSQLiteToMySQL(ctx context.Context, sqlitePath, mysqlDSN string, out 
 	); err != nil {
 		return err
 	}
+	if _, err := copyTable("comment_reports",
+		`SELECT id, comment_id, reporter_id, reporter_ip_prefix, reason, detail, weight, status, created_at_ms FROM comment_reports ORDER BY id ASC`,
+		`INSERT IGNORE INTO comment_reports (id, comment_id, reporter_id, reporter_ip_prefix, reason, detail, weight, status, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		9,
+	); err != nil {
+		return err
+	}
 	if _, err := copyTable("question_reports",
 		`SELECT id, course_id, question_id, user_id, category, suggested_answer, detail, status, admin_reply, created_at_ms, resolved_at_ms FROM question_reports ORDER BY id ASC`,
 		`INSERT IGNORE INTO question_reports (id, course_id, question_id, user_id, category, suggested_answer, detail, status, admin_reply, created_at_ms, resolved_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		11,
+	); err != nil {
+		return err
+	}
+	if _, err := copyTable("errata_report_votes",
+		`SELECT report_id, user_id, ip_prefix, vote, weight, created_at_ms, updated_at_ms FROM errata_report_votes`,
+		`INSERT INTO errata_report_votes (report_id, user_id, ip_prefix, vote, weight, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE ip_prefix=VALUES(ip_prefix), vote=VALUES(vote), weight=VALUES(weight), updated_at_ms=VALUES(updated_at_ms)`,
+		7,
 	); err != nil {
 		return err
 	}

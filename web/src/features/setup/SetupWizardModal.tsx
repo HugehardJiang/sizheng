@@ -73,6 +73,7 @@ function getDefaultOrigin(): string {
 }
 
 interface FormState {
+  setupToken: string;
   dbDriver: SetupDbDriver;
   sqlitePath: string;
   mysqlHost: string;
@@ -96,6 +97,7 @@ interface FormState {
 
 function createInitialForm(): FormState {
   return {
+    setupToken: '',
     dbDriver: 'sqlite',
     sqlitePath: '',
     mysqlHost: '127.0.0.1',
@@ -128,6 +130,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   const [hasAdmin, setHasAdmin] = useState(false);
   const [hasMysqlPassword, setHasMysqlPassword] = useState(false);
   const [hasRedisPassword, setHasRedisPassword] = useState(false);
+  const [tokenRequired, setTokenRequired] = useState(false);
   const [alreadyLocked, setAlreadyLocked] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(true);
 
@@ -149,6 +152,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
         if (controller.signal.aborted) return;
         const cur = res.current;
         setAlreadyLocked(!res.needsSetup);
+        setTokenRequired(Boolean(res.tokenRequired));
         setHasAdmin(Boolean(cur?.hasAdmin));
         setHasMysqlPassword(Boolean(cur?.hasMysqlPassword));
         setHasRedisPassword(Boolean(cur?.hasRedisPassword));
@@ -195,6 +199,9 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
       dbDriver: form.dbDriver,
       redisEnabled: form.redisEnabled,
     };
+    if (form.setupToken.trim()) {
+      base.setupToken = form.setupToken.trim();
+    }
 
     if (form.dbDriver === 'sqlite') {
       if (form.sqlitePath.trim()) {
@@ -238,6 +245,10 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   };
 
   const handleTest = async () => {
+    if (tokenRequired && !form.setupToken.trim()) {
+      setErrorMsg('请先输入一次性初始化凭证（可在服务器终端运行 sizheng setup status 查看）');
+      return;
+    }
     if (form.dbDriver === 'mysql' && (!form.mysqlHost.trim() || !form.mysqlUser.trim() || !form.mysqlDatabase.trim())) {
       setErrorMsg('请先填写完整的 MySQL 主机地址、用户名与数据库名');
       return;
@@ -264,6 +275,11 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (tokenRequired && !form.setupToken.trim()) {
+      setErrorMsg('请先输入一次性初始化凭证（可在服务器终端运行 sizheng setup status 查看）');
+      return;
+    }
 
     if (form.dbDriver === 'mysql') {
       if (!form.mysqlHost.trim() || !form.mysqlUser.trim() || !form.mysqlDatabase.trim()) {
@@ -489,6 +505,30 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
           </div>
         ) : (
           <form id="sizheng-setup-wizard-form" onSubmit={handleApply} className="space-y-4">
+            {tokenRequired && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 dark:border-amber-500/30 dark:bg-amber-950/20">
+                <label className="block space-y-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    <Lock aria-hidden="true" className="size-3.5" />
+                    <span>一次性初始化凭证 (Setup Token)</span>
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    required
+                    placeholder="请输入 16 位十六进制凭证"
+                    value={form.setupToken}
+                    onChange={(e) => setForm((f) => ({ ...f, setupToken: e.target.value }))}
+                    className={cn(INPUT_CLS, 'bui-mono uppercase tracking-wider')}
+                  />
+                </label>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300/90">
+                  为防止公网首次部署期间被他人抢先初始化，请在服务器安装输出中查看凭证，或运行{' '}
+                  <code className="bui-mono">sudo sizheng setup status</code> 获取。
+                </p>
+              </div>
+            )}
+
             {/* Step 1: Database Engine 2-card selector */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">

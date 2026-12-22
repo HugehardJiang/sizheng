@@ -109,6 +109,55 @@ const KV_KEYS = {
 const dirtyListeners = new Set<() => void>();
 const progressUpdateListeners = new Set<(snapshot: ProgressSnapshot) => void>();
 
+/**
+ * Authoritative in-memory snapshot mirror so localStorage QuotaExceededError
+ * can never cause stale localStorage reads to overwrite newer IDB/in-memory state.
+ */
+let latestSnapshot: ProgressSnapshot | null = null;
+
+function cloneSnapshot(snap: ProgressSnapshot): ProgressSnapshot {
+  return {
+    records: { ...snap.records },
+    examHistory: [...snap.examHistory],
+    customNotes: { ...snap.customNotes },
+    coursePrefs: { ...snap.coursePrefs },
+    vaultKeys: { ...snap.vaultKeys },
+  };
+}
+
+function readSnapshotFromLS(): ProgressSnapshot {
+  return {
+    records: safeReadLS<Record<string, QuestionRecord>>(PROGRESS_LS_KEYS.RECORDS, {}),
+    examHistory: safeReadLS<MockExamRecord[]>(PROGRESS_LS_KEYS.EXAM_HISTORY, []),
+    customNotes: safeReadLS<Record<string, SectionNote>>(PROGRESS_LS_KEYS.CUSTOM_NOTES, {}),
+    coursePrefs: safeReadLS<Record<string, CoursePrefs>>(PROGRESS_LS_KEYS.COURSE_PREFS, {}),
+    vaultKeys: safeReadLS<Record<string, string>>(PROGRESS_LS_KEYS.VAULT_KEYS, {}),
+  };
+}
+
+function ensureLatestSnapshot(): ProgressSnapshot {
+  if (!latestSnapshot) {
+    latestSnapshot = readSnapshotFromLS();
+  }
+  return latestSnapshot;
+}
+
+function safeRemoveLS(key: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Test helper to reset the in-memory snapshot cache between Vitest cases.
+ */
+export function __resetProgressStoreMemoryForTests(): void {
+  latestSnapshot = null;
+}
+
 export function onDirtyQueueChange(listener: () => void): () => void {
   dirtyListeners.add(listener);
   return () => {
@@ -177,33 +226,39 @@ export function saveSyncMeta(meta: SyncMeta): void {
 }
 
 export function loadAllVaultKeys(): Record<string, string> {
-  return safeReadLS<Record<string, string>>(PROGRESS_LS_KEYS.VAULT_KEYS, {});
+  return { ...ensureLatestSnapshot().vaultKeys };
 }
 
 export function saveCourseVaultKey(courseId: CourseId, rawKeyB64: string): Record<string, string> {
-  const next = { ...loadAllVaultKeys(), [courseId]: rawKeyB64 };
+  const cur = ensureLatestSnapshot();
+  const next = { ...cur.vaultKeys, [courseId]: rawKeyB64 };
+  latestSnapshot = { ...cur, vaultKeys: next };
   safeWriteLS(PROGRESS_LS_KEYS.VAULT_KEYS, next);
   void idbPut(STORE_NAMES.KV, { key: KV_KEYS.VAULT_KEYS, value: next });
   return next;
 }
 
 export function saveMultipleVaultKeys(keysMap: Record<string, string>): Record<string, string> {
-  const next = { ...loadAllVaultKeys(), ...keysMap };
+  const cur = ensureLatestSnapshot();
+  const next = { ...cur.vaultKeys, ...keysMap };
+  latestSnapshot = { ...cur, vaultKeys: next };
   safeWriteLS(PROGRESS_LS_KEYS.VAULT_KEYS, next);
   void idbPut(STORE_NAMES.KV, { key: KV_KEYS.VAULT_KEYS, value: next });
   return next;
 }
 
 export function clearCourseVaultKey(courseId: CourseId): Record<string, string> {
-  const next = { ...loadAllVaultKeys() };
+  const cur = ensureLatestSnapshot();
+  const next = { ...cur.vaultKeys };
   delete next[courseId];
+  latestSnapshot = { ...cur, vaultKeys: next };
   safeWriteLS(PROGRESS_LS_KEYS.VAULT_KEYS, next);
   void idbPut(STORE_NAMES.KV, { key: KV_KEYS.VAULT_KEYS, value: next });
   return next;
 }
 
 export function loadAllCoursePrefs(): Record<string, CoursePrefs> {
-  return safeReadLS<Record<string, CoursePrefs>>(PROGRESS_LS_KEYS.COURSE_PREFS, {});
+  return { ...ensureLatestSnapshot().coursePrefs };
 }
 
 export function getCoursePrefs(courseId: CourseId): CoursePrefs {
@@ -229,8 +284,10 @@ export function getCoursePrefs(courseId: CourseId): CoursePrefs {
 }
 
 export function saveCoursePrefs(prefs: CoursePrefs, enqueue = true): Record<string, CoursePrefs> {
+  const cur = ensureLatestSnapshot();
   const updated: CoursePrefs = { ...prefs, updatedAtMs: prefs.updatedAtMs ?? Date.now() };
-  const next = { ...loadAllCoursePrefs(), [prefs.courseId]: updated };
+  const next = { ...cur.coursePrefs, [prefs.courseId]: updated };
+  latestSnapshot = { ...cur, coursePrefs: next };
   safeWriteLS(PROGRESS_LS_KEYS.COURSE_PREFS, next);
   void idbPut(STORE_NAMES.KV, { key: KV_KEYS.COURSE_PREFS, value: next });
   if (enqueue) {
@@ -242,36 +299,38 @@ export function saveCoursePrefs(prefs: CoursePrefs, enqueue = true): Record<stri
 export function persistProgressSnapshot(
   partial: Partial<Pick<ProgressSnapshot, 'records' | 'examHistory' | 'customNotes' | 'coursePrefs'>>,
 ): void {
+  const cur = ensureLatestSnapshot();
+  const next: ProgressSnapshot = { ...cur };
   if (partial.records !== undefined) {
+    next.records = partial.records;
     safeWriteLS(PROGRESS_LS_KEYS.RECORDS, partial.records);
     void idbPut(STORE_NAMES.KV, { key: KV_KEYS.RECORDS, value: partial.records });
   }
   if (partial.examHistory !== undefined) {
+    next.examHistory = partial.examHistory;
     safeWriteLS(PROGRESS_LS_KEYS.EXAM_HISTORY, partial.examHistory);
     void idbPut(STORE_NAMES.KV, { key: KV_KEYS.EXAM_HISTORY, value: partial.examHistory });
   }
   if (partial.customNotes !== undefined) {
+    next.customNotes = partial.customNotes;
     safeWriteLS(PROGRESS_LS_KEYS.CUSTOM_NOTES, partial.customNotes);
     void idbPut(STORE_NAMES.KV, { key: KV_KEYS.CUSTOM_NOTES, value: partial.customNotes });
   }
   if (partial.coursePrefs !== undefined) {
+    next.coursePrefs = partial.coursePrefs;
     safeWriteLS(PROGRESS_LS_KEYS.COURSE_PREFS, partial.coursePrefs);
     void idbPut(STORE_NAMES.KV, { key: KV_KEYS.COURSE_PREFS, value: partial.coursePrefs });
   }
+  latestSnapshot = next;
 }
 
 export function getLocalProgressSnapshot(): ProgressSnapshot {
-  return {
-    records: safeReadLS<Record<string, QuestionRecord>>(PROGRESS_LS_KEYS.RECORDS, {}),
-    examHistory: safeReadLS<MockExamRecord[]>(PROGRESS_LS_KEYS.EXAM_HISTORY, []),
-    customNotes: safeReadLS<Record<string, SectionNote>>(PROGRESS_LS_KEYS.CUSTOM_NOTES, {}),
-    coursePrefs: loadAllCoursePrefs(),
-    vaultKeys: loadAllVaultKeys(),
-  };
+  return cloneSnapshot(ensureLatestSnapshot());
 }
 
 /**
- * Hydrate local state from IndexedDB if localStorage was empty (e.g. quota cleared).
+ * Hydrate local state from IndexedDB using full CRDT merge regardless of key counts,
+ * so newer IndexedDB entries survive even when localStorage quota prevented a write.
  */
 export async function hydrateProgressFromIDB(): Promise<ProgressSnapshot | null> {
   const [recKv, examKv, noteKv, prefKv, vaultKv] = await Promise.all([
@@ -283,34 +342,34 @@ export async function hydrateProgressFromIDB(): Promise<ProgressSnapshot | null>
   ]);
 
   const current = getLocalProgressSnapshot();
-  let changed = false;
 
   const mergedRecords =
-    recKv?.value && Object.keys(recKv.value).length > Object.keys(current.records).length
+    recKv?.value && Object.keys(recKv.value).length > 0
       ? mergeRecordMaps(current.records, recKv.value)
       : current.records;
-  if (mergedRecords !== current.records) changed = true;
-
   const mergedExams =
     examKv?.value && examKv.value.length > 0
       ? mergeExamHistory(current.examHistory, examKv.value)
       : current.examHistory;
-  if (mergedExams.length !== current.examHistory.length) changed = true;
-
   const mergedNotes =
     noteKv?.value && Object.keys(noteKv.value).length > 0
       ? mergeCustomNotes(current.customNotes, noteKv.value)
       : current.customNotes;
-  if (Object.keys(mergedNotes).length !== Object.keys(current.customNotes).length) changed = true;
-
   const mergedPrefs =
     prefKv?.value && Object.keys(prefKv.value).length > 0
       ? mergeCoursePrefsMap(current.coursePrefs, prefKv.value)
       : current.coursePrefs;
-
   const mergedVaultKeys = { ...(vaultKv?.value ?? {}), ...current.vaultKeys };
 
-  if (!changed) return null;
+  const recordsChanged = JSON.stringify(mergedRecords) !== JSON.stringify(current.records);
+  const examsChanged = JSON.stringify(mergedExams) !== JSON.stringify(current.examHistory);
+  const notesChanged = JSON.stringify(mergedNotes) !== JSON.stringify(current.customNotes);
+  const prefsChanged = JSON.stringify(mergedPrefs) !== JSON.stringify(current.coursePrefs);
+  const vaultChanged = JSON.stringify(mergedVaultKeys) !== JSON.stringify(current.vaultKeys);
+
+  if (!recordsChanged && !examsChanged && !notesChanged && !prefsChanged && !vaultChanged) {
+    return null;
+  }
 
   const snapshot: ProgressSnapshot = {
     records: mergedRecords,
@@ -319,8 +378,55 @@ export async function hydrateProgressFromIDB(): Promise<ProgressSnapshot | null>
     coursePrefs: mergedPrefs,
     vaultKeys: mergedVaultKeys,
   };
+  latestSnapshot = snapshot;
   persistProgressSnapshot(snapshot);
+  if (vaultChanged) {
+    safeWriteLS(PROGRESS_LS_KEYS.VAULT_KEYS, mergedVaultKeys);
+    void idbPut(STORE_NAMES.KV, { key: KV_KEYS.VAULT_KEYS, value: mergedVaultKeys });
+  }
+  notifyProgressUpdate(snapshot);
   return snapshot;
+}
+
+/**
+ * Clears all local account-bound progress, dirty sync queue, syncMeta, and Vault DEKs.
+ * Used on logout and when switching directly from Account A to Account B on a shared browser.
+ */
+export async function resetLocalUserSessionData(): Promise<ProgressSnapshot> {
+  const existingQueue = await getDirtyQueue().catch(() => []);
+  if (existingQueue.length > 0) {
+    await clearDirtyKeys(existingQueue.map((item) => item.key)).catch(() => undefined);
+    notifyDirtyChange();
+  }
+
+  const empty: ProgressSnapshot = {
+    records: {},
+    examHistory: [],
+    customNotes: {},
+    coursePrefs: {},
+    vaultKeys: {},
+  };
+  latestSnapshot = empty;
+
+  safeRemoveLS(PROGRESS_LS_KEYS.RECORDS);
+  safeRemoveLS(PROGRESS_LS_KEYS.EXAM_HISTORY);
+  safeRemoveLS(PROGRESS_LS_KEYS.CUSTOM_NOTES);
+  safeRemoveLS(PROGRESS_LS_KEYS.COURSE_PREFS);
+  safeRemoveLS(PROGRESS_LS_KEYS.VAULT_KEYS);
+  safeRemoveLS(PROGRESS_LS_KEYS.SYNC_META);
+
+  const emptyMeta: SyncMeta = { lastSyncSeq: 0, lastSyncedAtMs: null, userId: null };
+  await Promise.all([
+    idbPut(STORE_NAMES.KV, { key: KV_KEYS.RECORDS, value: {} }),
+    idbPut(STORE_NAMES.KV, { key: KV_KEYS.EXAM_HISTORY, value: [] }),
+    idbPut(STORE_NAMES.KV, { key: KV_KEYS.CUSTOM_NOTES, value: {} }),
+    idbPut(STORE_NAMES.KV, { key: KV_KEYS.COURSE_PREFS, value: {} }),
+    idbPut(STORE_NAMES.KV, { key: KV_KEYS.VAULT_KEYS, value: {} }),
+    idbPut(STORE_NAMES.KV, { key: KV_KEYS.SYNC_META, value: emptyMeta }),
+  ]).catch(() => undefined);
+
+  notifyProgressUpdate(cloneSnapshot(empty));
+  return cloneSnapshot(empty);
 }
 
 // ============================================================================

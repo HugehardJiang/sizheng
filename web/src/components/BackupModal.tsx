@@ -34,6 +34,8 @@ interface BackupModalProps {
   chapters: ChapterMeta[];
   notesMap: Record<string, SectionNote>;
   customNotesMap: Record<string, SectionNote>;
+  /** Full multi-course custom notes map used when exporting unified JSON backups. */
+  allCustomNotesMap?: Record<string, SectionNote>;
   records: Record<string, QuestionRecord>;
   examHistory: MockExamRecord[];
   examDate: string;
@@ -82,6 +84,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
   chapters,
   notesMap,
   customNotesMap,
+  allCustomNotesMap,
   records,
   examHistory,
   examDate,
@@ -117,12 +120,14 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
     setStatusAlert(null);
   };
 
+  const exportNotesMap = allCustomNotesMap ?? customNotesMap;
+
   const handleExportProgress = () => {
     const payload = buildBackupPayload({
       examDate,
       records,
       examHistory,
-      customNotes: customNotesMap,
+      customNotes: exportNotesMap,
     });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -134,7 +139,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
     setStatusAlert({
       tone: 'success',
       title: '已导出学习进度备份 JSON',
-      description: `包含 ${Object.keys(records).length} 题记录与 ${examHistory.length} 次模考历史。`,
+      description: `包含 ${Object.keys(records).length} 题记录、${examHistory.length} 次模考历史与 ${Object.keys(exportNotesMap).length} 节自定义笔记。`,
     });
     onNotify('已导出学习进度备份 JSON');
   };
@@ -334,7 +339,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                 </div>
                 <div>
                   <div className="text-sm font-semibold text-zinc-950 tabular-nums dark:text-zinc-50">
-                    {Object.keys(customNotesMap).length}
+                    {Object.keys(exportNotesMap).length}
                   </div>
                   <div className="text-[11px] text-zinc-500 dark:text-zinc-400">自定义笔记</div>
                 </div>

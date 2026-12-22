@@ -40,12 +40,14 @@ import {
 } from './data/changelog';
 import {
   COURSE_LIST,
+  extractCourseId,
   getCourseConfig,
   isKnownCourseId,
 } from './courses';
 import {
   applyPatchesToBundle,
   clearCourseVaultKey,
+  type DirtyQueueItem,
   emptyPatchesPayload,
   enqueueDirtyBatch,
   enqueueExamDirty,
@@ -61,7 +63,10 @@ import {
   loadAllVaultKeys,
   loadCourseBundle,
   loadCourseVaultEnvelope,
+  mergeCustomNotes,
+  mergeExamHistory,
   mergeLegacyNormalizedProgress,
+  mergeRecordMaps,
   migrateLegacyLocalStorageIfNeeded,
   onProgressExternalUpdate,
   saveCoursePrefs,
@@ -307,6 +312,7 @@ function AppShell() {
   } | null>(null);
   const [studyViewMode, setStudyViewMode] = useState<'notes' | 'practice'>('notes');
   const [studySprintActive, setStudySprintActive] = useState(false);
+  const [mockExamRunning, setMockExamRunning] = useState(false);
   const [radarDrawerOpen, setRadarDrawerOpen] = useState(false);
   const [zenMode, setZenMode] = useState<boolean>(() => loadZenMode());
   const [fontScale, setFontScale] = useState<FontScale>(() => loadFontScale());
@@ -402,7 +408,7 @@ function AppShell() {
     };
   }, []);
 
-  // Subscribe to external progress merges (CRDT remote sync & LegacyImportModal)
+  // Subscribe to external progress merges (CRDT remote sync, logout reset, LegacyImportModal)
   useEffect(() => {
     return onProgressExternalUpdate((snap) => {
       recordsRef.current = snap.records;
@@ -411,6 +417,20 @@ function AppShell() {
       setCustomNotes(snap.customNotes);
       setCoursePrefsMap(snap.coursePrefs);
       setVaultKeys(snap.vaultKeys);
+      setVaultDataByCourse((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const cid of Object.keys(next)) {
+          if (next[cid] && !snap.vaultKeys[cid]) {
+            next[cid] = null;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      if (Object.keys(snap.vaultKeys).length === 0) {
+        setActiveTab((cur) => (cur === 'vault' ? 'study' : cur));
+      }
       setNowTs(Date.now());
     });
   }, []);
@@ -571,6 +591,14 @@ function AppShell() {
   const handleCourseChange = useCallback(
     (nextCourse: KnownCourseId) => {
       if (nextCourse === activeCourse) return;
+      if (
+        mockExamRunning &&
+        typeof window !== 'undefined' &&
+        !window.confirm('模拟考试正在进行中，切换科目将丢失当前作答进度，确定要离开吗？')
+      ) {
+        return;
+      }
+      setMockExamRunning(false);
       playSoftClick(soundEnabled);
       setActiveCourse(nextCourse);
       saveActiveCourse(nextCourse);
@@ -581,7 +609,7 @@ function AppShell() {
       const cfg = getCourseConfig(nextCourse);
       notify(`已切换至「${cfg.shortName}」· ${cfg.name}`);
     },
-    [activeCourse, soundEnabled, vaultDataByCourse, notify],
+    [activeCourse, mockExamRunning, soundEnabled, vaultDataByCourse, notify],
   );
 
   // Global keyboard shortcuts: Cmd/Ctrl+K search, Alt+1 / Alt+2 course switch
@@ -1375,13 +1403,74 @@ function AppShell() {
         return;
       }
 
-      recordsRef.current = payload.records;
-      setRecords(payload.records);
-      saveRecords(payload.records);
-      setExamHistory(payload.examHistory);
-      saveExamHistory(payload.examHistory);
-      setCustomNotes(payload.customNotes);
-      saveCustomNotes(payload.customNotes);
+      // Unified `sizheng` backup: CRDT-merge into local store (never wipe missing courses)
+      // and batch-enqueue all restored entities so logged-in users immediately sync to cloud.
+      const now = Date.now();
+      const mergedRecords = mergeRecordMaps(recordsRef.current, payload.records ?? {});
+      recordsRef.current = mergedRecords;
+      setRecords(mergedRecords);
+      saveRecords(mergedRecords);
+
+      let mergedExams: MockExamRecord[] = [];
+      setExamHistory((prev) => {
+        mergedExams = mergeExamHistory(prev, payload.examHistory ?? []);
+        saveExamHistory(mergedExams);
+        return mergedExams;
+      });
+
+      let mergedNotes: Record<string, SectionNote> = {};
+      setCustomNotes((prev) => {
+        mergedNotes = mergeCustomNotes(prev, payload.customNotes ?? {});
+        saveCustomNotes(mergedNotes);
+        return mergedNotes;
+      });
+
+      const dirtyItems: DirtyQueueItem[] = [];
+      for (const [qid, rec] of Object.entries(payload.records ?? {})) {
+        const cid = rec.courseId ?? extractCourseId(qid) ?? activeCourse;
+        dirtyItems.push({
+          key: `record:${qid}`,
+          entityType: 'record',
+          courseId: cid,
+          entityId: qid,
+          payload: { ...rec, courseId: cid },
+          updatedAtMs: now,
+        });
+      }
+      for (const ex of payload.examHistory ?? []) {
+        const cid = ex.courseId ?? extractCourseId(ex.items[0]?.questionId ?? '') ?? activeCourse;
+        dirtyItems.push({
+          key: `exam:${ex.id}`,
+          entityType: 'exam',
+          courseId: cid,
+          entityId: ex.id,
+          payload: {
+            examId: ex.id,
+            courseId: cid,
+            score: ex.score,
+            createdAt: ex.createdAt,
+            payload: { ...ex, courseId: cid },
+          },
+          updatedAtMs: now,
+        });
+      }
+      for (const [sid, note] of Object.entries(payload.customNotes ?? {})) {
+        const cid = extractCourseId(sid) ?? activeCourse;
+        dirtyItems.push({
+          key: `note:${sid}`,
+          entityType: 'note',
+          courseId: cid,
+          entityId: sid,
+          payload: {
+            courseId: cid,
+            sectionId: sid,
+            note,
+            deleted: false,
+            updatedAt: note.updatedAtMs ?? now,
+          },
+          updatedAtMs: now,
+        });
+      }
       if (payload.coursePrefs) {
         for (const pref of Object.values(payload.coursePrefs)) {
           saveCoursePrefs(pref, true);
@@ -1390,9 +1479,12 @@ function AppShell() {
       } else if (payload.examDate) {
         updateActiveCoursePrefs({ examDate: payload.examDate });
       }
-      setNowTs(Date.now());
+      if (dirtyItems.length > 0) {
+        void enqueueDirtyBatch(dirtyItems);
+      }
+      setNowTs(now);
     },
-    [updateActiveCoursePrefs],
+    [activeCourse, updateActiveCoursePrefs],
   );
 
   const handleSaveCustomSectionNote = useCallback(
@@ -1751,14 +1843,28 @@ function AppShell() {
     () => setTheme((t) => (t === 'light' ? 'dark' : 'light')),
     [],
   );
-  const handleTabChange = useCallback((tab: ActiveTab) => {
-    setSearchDrill(null);
-    setStudySprintActive(false);
-    setActiveTab(tab);
-    if (typeof window !== 'undefined' && window.scrollY > 0) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
-    }
-  }, []);
+  const handleTabChange = useCallback(
+    (tab: ActiveTab) => {
+      if (
+        mockExamRunning &&
+        tab !== activeTab &&
+        typeof window !== 'undefined' &&
+        !window.confirm('模拟考试正在进行中，离开当前页面将丢失本次作答进度，确定要离开吗？')
+      ) {
+        return;
+      }
+      if (tab !== activeTab) {
+        setMockExamRunning(false);
+      }
+      setSearchDrill(null);
+      setStudySprintActive(false);
+      setActiveTab(tab);
+      if (typeof window !== 'undefined' && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    },
+    [mockExamRunning, activeTab],
+  );
   const handleOpenSearchModal = useCallback(() => setSearchModalOpen(true), []);
   const handleCloseSearchModal = useCallback(() => setSearchModalOpen(false), []);
   const handleOpenBackupModal = useCallback(() => setBackupModalOpen(true), []);
@@ -2356,6 +2462,7 @@ function AppShell() {
                     onCelebrate={triggerCelebrate}
                     onFinishExam={handleFinishExam}
                     onTelemetryAnswers={handleTelemetryExamAnswers}
+                    onExamActiveChange={setMockExamRunning}
                     excludedChapterIds={[]}
                     excludedSectionIds={effectiveExcludedSectionIds}
                     onToggleExcludeChapter={handleToggleExcludeChapter}
@@ -2496,6 +2603,7 @@ function AppShell() {
           chapters={patchedBundle?.chapters ?? []}
           notesMap={mergedNotes}
           customNotesMap={courseCustomNotes}
+          allCustomNotesMap={customNotes}
           records={records}
           examHistory={examHistory}
           examDate={examDate}

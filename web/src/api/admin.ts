@@ -157,6 +157,22 @@ export function revokeAdminPatch(questionId: string): Promise<OkResponse> {
   });
 }
 
+export function pruneAdminPatches(
+  maxPatchVersion: number,
+  courseId?: string,
+): Promise<{ ok: true; deleted: number; maxPatchVersion: number }> {
+  return apiFetch<{ ok: true; deleted: number; maxPatchVersion: number }>(
+    '/api/v1/admin/patches/prune',
+    {
+      method: 'POST',
+      body: {
+        maxPatchVersion,
+        ...(courseId ? { courseId } : {}),
+      },
+    },
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Vault Passcodes                                                           */
 /* -------------------------------------------------------------------------- */

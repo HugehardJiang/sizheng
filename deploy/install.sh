@@ -333,6 +333,7 @@ load_config() {
   CFG_REDIS_DB=""
   CFG_DB_MAX_OPEN=""
   CFG_SETUP_LOCKED=""
+  CFG_SETUP_TOKEN=""
   CFG_ALLOWED_ORIGINS=""
 
   if [[ -f "$CONFIG_FILE" ]]; then
@@ -359,6 +360,7 @@ load_config() {
         SIZHENG_REDIS_DB) CFG_REDIS_DB="$val" ;;
         SIZHENG_DB_MAX_OPEN) CFG_DB_MAX_OPEN="$val" ;;
         SIZHENG_SETUP_LOCKED) CFG_SETUP_LOCKED="$val" ;;
+        SIZHENG_SETUP_TOKEN) CFG_SETUP_TOKEN="$val" ;;
         SIZHENG_ALLOWED_ORIGINS) CFG_ALLOWED_ORIGINS="$val" ;;
       esac
     done < "$CONFIG_FILE"
@@ -382,6 +384,14 @@ load_config() {
     else
       SETUP_LOCKED="0"
     fi
+    SETUP_TOKEN="${SIZHENG_SETUP_TOKEN:-${CFG_SETUP_TOKEN:-}}"
+    if [[ "$SETUP_LOCKED" == "0" && -z "$SETUP_TOKEN" ]]; then
+      if command -v openssl >/dev/null 2>&1; then
+        SETUP_TOKEN="$(openssl rand -hex 8 | tr '[:lower:]' '[:upper:]')"
+      elif [[ -r /dev/urandom ]]; then
+        SETUP_TOKEN="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n' | tr '[:lower:]' '[:upper:]')"
+      fi
+    fi
   else
     PORT="${CLI_PORT:-${CFG_PORT:-${SIZHENG_PORT:-$DEFAULT_PORT}}}"
     HOST="${CLI_HOST:-${CFG_HOST:-${SIZHENG_HOST:-$DEFAULT_HOST}}}"
@@ -394,6 +404,7 @@ load_config() {
     DB_MAX_OPEN="${CLI_DB_MAX_OPEN:-${CFG_DB_MAX_OPEN:-${SIZHENG_DB_MAX_OPEN:-64}}}"
     ALLOWED_ORIGINS="${CFG_ALLOWED_ORIGINS:-${SIZHENG_ALLOWED_ORIGINS:-}}"
     SETUP_LOCKED="${CFG_SETUP_LOCKED:-1}"
+    SETUP_TOKEN="${CFG_SETUP_TOKEN:-${SIZHENG_SETUP_TOKEN:-}}"
   fi
 
   validate_port "$PORT"
@@ -422,6 +433,7 @@ SIZHENG_REDIS_DB=${REDIS_DB}
 SIZHENG_DB_MAX_OPEN=${DB_MAX_OPEN}
 SIZHENG_ALLOWED_ORIGINS=$(sh_quote "$ALLOWED_ORIGINS")
 SIZHENG_SETUP_LOCKED=${SETUP_LOCKED}
+SIZHENG_SETUP_TOKEN=$(sh_quote "${SETUP_TOKEN:-}")
 EOF
   )
   chmod 600 "$tmp_cfg"
@@ -743,7 +755,10 @@ print_success_summary() {
   if [[ "${SETUP_LOCKED:-1}" == "0" ]]; then
     echo ""
     echo "首次访问 http://<服务器IP>:${PORT} 将自动弹出图形化初始化向导，保存后自动锁定；"
-    echo "后续可执行 sizheng setup reset 重新开放向导。"
+    if [[ -n "${SETUP_TOKEN:-}" ]]; then
+      echo "一次性初始化凭证 (Setup Token): ${SETUP_TOKEN}"
+    fi
+    echo "后续可执行 sizheng setup status 查看状态，或 sizheng setup reset 重新开放向导。"
   fi
   echo ""
   echo "常用管理命令:"

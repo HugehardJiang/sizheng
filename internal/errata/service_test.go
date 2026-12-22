@@ -253,3 +253,57 @@ func TestErrataAntiAbuseVotingAndWeightedDisputed(t *testing.T) {
 		t.Fatalf("expected ListMyReports to include AgreeCount=5, got list=%+v err=%v", myReps, err)
 	}
 }
+
+func TestPrunePatchesUpToPreservesNewerVersions(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "prune.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	authSvc := auth.NewService(st, httpx.DefaultIPExtractor())
+	adm, err := authSvc.CreateUserCLI(ctx, "adminp", "Password123", "Adm", "", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ctx, st, []string{"mayuan", "xigai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s1 := "stem1"
+	s2 := "stem2"
+	s3 := "stem3"
+	v1, err := svc.UpsertPatch(ctx, adm.ID, "mayuan", "mayuan:q1", QuestionPatchFields{Stem: &s1}, nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := svc.UpsertPatch(ctx, adm.ID, "mayuan", "mayuan:q2", QuestionPatchFields{Stem: &s2}, nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v3, err := svc.UpsertPatch(ctx, adm.ID, "xigai", "xigai:q3", QuestionPatchFields{Stem: &s3}, nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !(v1 < v2 && v2 < v3) {
+		t.Fatalf("expected strictly increasing versions: %d, %d, %d", v1, v2, v3)
+	}
+
+	deleted, err := svc.PrunePatchesUpTo(ctx, v2, "")
+	if err != nil {
+		t.Fatalf("PrunePatchesUpTo failed: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("expected 2 deleted patches, got %d", deleted)
+	}
+
+	remaining, err := svc.ListPatches(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].QuestionID != "xigai:q3" {
+		t.Fatalf("expected only xigai:q3 (v%d) to remain, got %+v", v3, remaining)
+	}
+}

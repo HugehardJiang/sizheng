@@ -8,16 +8,24 @@ import {
   toCanonicalId,
 } from '../../courses';
 import {
+  __resetProgressStoreMemoryForTests,
   applyPatchesToBundle,
   buildDeltaPayloadFromQueue,
   clearDirtyKeys,
   enqueueRecordDirty,
   getDirtyQueue,
+  getLocalProgressSnapshot,
+  hydrateProgressFromIDB,
+  idbPut,
   mergeCustomNotes,
   mergeExamHistory,
   mergeQuestionRecord,
   normalizeManifestPayload,
+  persistProgressSnapshot,
+  resetLocalUserSessionData,
   resetMemoryFallbackForTest,
+  saveCourseVaultKey,
+  STORE_NAMES,
 } from '../index';
 import type { CourseBundle, MockExamRecord, Question, QuestionRecord } from '../../types';
 
@@ -293,6 +301,80 @@ describe('db/progressStore CRDT merge & dirty queue', () => {
     expect(delta.records?.[0].courseId).toBe('mayuan');
 
     await clearDirtyKeys(queue.map((i) => i.key));
+    expect(await getDirtyQueue()).toHaveLength(0);
+  });
+
+  it('hydrates newer IDB records even when key counts are identical', async () => {
+    resetMemoryFallbackForTest();
+    __resetProgressStoreMemoryForTests();
+
+    const older: QuestionRecord = {
+      questionId: 'mayuan:q-10',
+      courseId: 'mayuan',
+      attempts: 1,
+      correctCount: 0,
+      wrongCount: 1,
+      consecutiveCorrect: 0,
+      inWrongBook: true,
+      bookmarked: false,
+      ebbinghausStage: 0,
+      nextReviewAt: null,
+      lastAttemptAt: 1000,
+      lastWrongAt: 1000,
+      lastResult: 'wrong',
+    };
+    const newer: QuestionRecord = {
+      ...older,
+      attempts: 2,
+      correctCount: 1,
+      consecutiveCorrect: 1,
+      inWrongBook: false,
+      lastAttemptAt: 5000,
+      lastResult: 'correct',
+    };
+
+    persistProgressSnapshot({ records: { 'mayuan:q-10': older } });
+    // Simulate IDB having a newer version of the same single key (e.g. LS quota rejected write)
+    await idbPut(STORE_NAMES.KV, { key: 'progress:records', value: { 'mayuan:q-10': newer } });
+
+    const hydrated = await hydrateProgressFromIDB();
+    expect(hydrated).not.toBeNull();
+    expect(hydrated?.records['mayuan:q-10']?.attempts).toBe(2);
+    expect(hydrated?.records['mayuan:q-10']?.inWrongBook).toBe(false);
+    expect(getLocalProgressSnapshot().records['mayuan:q-10']?.lastAttemptAt).toBe(5000);
+  });
+
+  it('resetLocalUserSessionData wipes progress, vaultKeys, and dirty_queue', async () => {
+    resetMemoryFallbackForTest();
+    __resetProgressStoreMemoryForTests();
+
+    persistProgressSnapshot({
+      records: {
+        'mayuan:q-1': {
+          questionId: 'mayuan:q-1',
+          courseId: 'mayuan',
+          attempts: 1,
+          correctCount: 1,
+          wrongCount: 0,
+          consecutiveCorrect: 1,
+          inWrongBook: false,
+          bookmarked: true,
+          ebbinghausStage: 1,
+          nextReviewAt: null,
+          lastAttemptAt: 1000,
+          lastWrongAt: null,
+          lastResult: 'correct',
+        },
+      },
+    });
+    saveCourseVaultKey('mayuan', 'YWJj');
+    await enqueueRecordDirty(getLocalProgressSnapshot().records['mayuan:q-1'], 'mayuan');
+
+    const emptied = await resetLocalUserSessionData();
+    expect(Object.keys(emptied.records)).toHaveLength(0);
+    expect(Object.keys(emptied.vaultKeys)).toHaveLength(0);
+    expect(Object.keys(getLocalProgressSnapshot().records)).toHaveLength(0);
+    expect(Object.keys(getLocalProgressSnapshot().vaultKeys)).toHaveLength(0);
     expect(await getDirtyQueue()).toHaveLength(0);
   });
 });

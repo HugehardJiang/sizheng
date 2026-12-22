@@ -66,6 +66,7 @@ interface MockExamModuleProps {
   onToggleExcludeChapter?: (chapterId: string) => void;
   onToggleExcludeSection?: (sectionId: string) => void;
   onResetExcludedChapters?: () => void;
+  onExamActiveChange?: (active: boolean) => void;
 }
 
 type ExamPhase = 'lobby' | 'running' | 'report';
@@ -89,6 +90,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     onToggleExcludeChapter,
     onToggleExcludeSection,
     onResetExcludedChapters,
+    onExamActiveChange,
   }) => {
     const excludedSectionSet = useMemo(
       () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
@@ -122,7 +124,6 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     const [examQuestions, setExamQuestions] = useState<Question[]>([]);
     const [answers, setAnswers] = useState<Record<string, string[]>>({});
     const [flagged, setFlagged] = useState<Record<string, boolean>>({});
-    const [timeSpentMap, setTimeSpentMap] = useState<Record<string, number>>({});
     const [currentIndex, setCurrentIndex] = useState(0);
     const [remainingSec, setRemainingSec] = useState(durationLimitSec);
     const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
@@ -138,7 +139,6 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       examQuestions,
       answers,
       flagged,
-      timeSpentMap,
       remainingSec,
       examSource: effectiveExamSource,
     });
@@ -148,17 +148,18 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     const timeSpentMsRef = useRef<Record<string, number>>({});
     const optionChangedCountRef = useRef<Record<string, number>>({});
     const tabHiddenRef = useRef<Record<string, boolean>>({});
+    const examDeadlineMsRef = useRef<number>(0);
+    const finalizedRef = useRef<boolean>(false);
 
     useEffect(() => {
       latestStateRef.current = {
         examQuestions,
         answers,
         flagged,
-        timeSpentMap,
         remainingSec,
         examSource: effectiveExamSource,
       };
-    }, [examQuestions, answers, flagged, timeSpentMap, remainingSec, effectiveExamSource]);
+    }, [examQuestions, answers, flagged, remainingSec, effectiveExamSource]);
 
     useEffect(() => {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -185,18 +186,31 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     }, [phase]);
 
     const finalizeExam = useCallback(() => {
+      if (finalizedRef.current) return;
       const {
         examQuestions: qs,
         answers: ansMap,
         flagged: flagMap,
-        timeSpentMap: spentMap,
         remainingSec: rem,
         examSource: src,
       } = latestStateRef.current;
 
       if (qs.length === 0) return;
+      finalizedRef.current = true;
 
-      const usedSec = Math.max(1, durationLimitSec - rem);
+      const curId = activeQuestionIdRef.current;
+      if (curId && activeStartedAtMsRef.current > 0) {
+        const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        timeSpentMsRef.current[curId] =
+          (timeSpentMsRef.current[curId] ?? 0) + Math.max(0, nowPerf - activeStartedAtMsRef.current);
+        activeStartedAtMsRef.current = 0;
+      }
+
+      const actualRem =
+        examDeadlineMsRef.current > 0
+          ? Math.max(0, Math.ceil((examDeadlineMsRef.current - Date.now()) / 1000))
+          : rem;
+      const usedSec = Math.max(1, Math.min(durationLimitSec, durationLimitSec - actualRem));
       let singleTotal = 0;
       let singleCorrect = 0;
       let multipleTotal = 0;
@@ -215,13 +229,14 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           if (isCorrect) multipleCorrect += 1;
         }
 
+        const trackedSec = Math.round((timeSpentMsRef.current[q.id] ?? 0) / 1000);
         return {
           questionId: q.id,
           userAnswer: userAns,
           correctAnswer: q.answer,
           isCorrect,
           flagged: Boolean(flagMap[q.id]),
-          timeSpentSec: spentMap[q.id] ?? 0,
+          timeSpentSec: trackedSec,
         };
       });
 
@@ -254,14 +269,6 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         chapterStats: buildChapterBreakdown(qs, items, chapters),
         items,
       };
-
-      const curId = activeQuestionIdRef.current;
-      if (curId && activeStartedAtMsRef.current > 0) {
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        timeSpentMsRef.current[curId] =
-          (timeSpentMsRef.current[curId] ?? 0) + Math.max(0, now - activeStartedAtMsRef.current);
-        activeStartedAtMsRef.current = 0;
-      }
 
       const telemetryItems: TelemetryAnswerMeta[] = items
         .filter((it) => it.userAnswer.length > 0)
@@ -303,27 +310,42 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       onCelebrate,
     ]);
 
+    // Notify parent & protect against accidental tab reload while exam is running
     useEffect(() => {
-      if (phase !== 'running') return;
-      const id = window.setInterval(() => {
-        setRemainingSec((prev) => {
-          if (prev <= 1) {
-            window.clearInterval(id);
-            window.setTimeout(() => finalizeExam(), 0);
-            return 0;
-          }
-          return prev - 1;
-        });
-        const curQ = latestStateRef.current.examQuestions[currentIndex];
-        if (curQ) {
-          setTimeSpentMap((prev) => ({
-            ...prev,
-            [curQ.id]: (prev[curQ.id] ?? 0) + 1,
-          }));
+      const active = phase === 'running';
+      onExamActiveChange?.(active);
+      if (!active) return undefined;
+      const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+        e.preventDefault();
+        e.returnValue = '';
+      };
+      window.addEventListener('beforeunload', handleBeforeUnload);
+      return () => {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      };
+    }, [phase, onExamActiveChange]);
+
+    useEffect(() => {
+      return () => {
+        onExamActiveChange?.(false);
+      };
+    }, [onExamActiveChange]);
+
+    // Deadline-driven countdown timer independent of currentIndex so switching questions never pauses the clock.
+    useEffect(() => {
+      if (phase !== 'running') return undefined;
+      const tick = () => {
+        const rem = Math.max(0, Math.ceil((examDeadlineMsRef.current - Date.now()) / 1000));
+        setRemainingSec(rem);
+        if (rem <= 0) {
+          window.clearInterval(id);
+          window.setTimeout(() => finalizeExam(), 0);
         }
-      }, 1000);
+      };
+      const id = window.setInterval(tick, 500);
+      tick();
       return () => window.clearInterval(id);
-    }, [phase, currentIndex, finalizeExam]);
+    }, [phase, finalizeExam]);
 
     const prioritySummary = useMemo(
       () =>
@@ -420,11 +442,12 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       tabHiddenRef.current = {};
       activeQuestionIdRef.current = null;
       activeStartedAtMsRef.current = 0;
+      finalizedRef.current = false;
+      examDeadlineMsRef.current = Date.now() + durationLimitSec * 1000;
       setExamComposition(generated.composition ?? null);
       setExamQuestions(generated.questions);
       setAnswers({});
       setFlagged({});
-      setTimeSpentMap({});
       setCurrentIndex(0);
       setRemainingSec(durationLimitSec);
       setConfirmSubmitOpen(false);

@@ -11,6 +11,7 @@ export interface AuthContextValue {
   refreshUser: () => Promise<UserDTO | null>;
   setUser: (user: UserDTO | null) => void;
   logout: () => Promise<void>;
+  registerBeforeLogout: (fn: () => Promise<void>) => () => void;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

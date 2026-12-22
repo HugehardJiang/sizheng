@@ -1275,3 +1275,51 @@ func (s *Service) DeletePatch(ctx context.Context, qid string) error {
 	}
 	return nil
 }
+
+// PrunePatchesUpTo deletes hot-patches with patch_version <= maxPatchVersion (optionally scoped to one course),
+// refreshes in-memory snapshots, and broadcasts a Redis invalidation event.
+// Using an explicit upper bound ensures newly published patches created during a release window are preserved.
+func (s *Service) PrunePatchesUpTo(ctx context.Context, maxPatchVersion int64, courseFilter string) (int64, error) {
+	if maxPatchVersion <= 0 {
+		return 0, errors.New("maxPatchVersion 必须为正整数")
+	}
+	courseFilter = strings.ToLower(strings.TrimSpace(courseFilter))
+	if courseFilter != "" && !knownCourses[courseFilter] {
+		return 0, ErrUnknownCourse
+	}
+
+	var res sql.Result
+	var err error
+	if courseFilter != "" {
+		res, err = s.store.WriteDB.ExecContext(ctx,
+			`DELETE FROM question_patches WHERE patch_version <= ? AND course_id = ?`,
+			maxPatchVersion, courseFilter,
+		)
+	} else {
+		res, err = s.store.WriteDB.ExecContext(ctx,
+			`DELETE FROM question_patches WHERE patch_version <= ?`,
+			maxPatchVersion,
+		)
+	}
+	if err != nil {
+		return 0, err
+	}
+	deleted, _ := res.RowsAffected()
+
+	if courseFilter != "" {
+		if err := s.RefreshCourse(ctx, courseFilter); err != nil {
+			return deleted, err
+		}
+		if s.distCache != nil {
+			_ = s.distCache.PublishEvent(ctx, "patches:"+courseFilter)
+		}
+	} else {
+		if err := s.RefreshAll(ctx); err != nil {
+			return deleted, err
+		}
+		if s.distCache != nil {
+			_ = s.distCache.PublishEvent(ctx, "patches:")
+		}
+	}
+	return deleted, nil
+}

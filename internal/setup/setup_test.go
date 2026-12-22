@@ -101,3 +101,78 @@ func TestSetupLocked404AndNoPasswordLeak(t *testing.T) {
 		t.Fatalf("unexpected status payload: %+v", resp)
 	}
 }
+
+func TestSetupOneTimeTokenEnforcementAndMasking(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "tok.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.env")
+	svc := NewService(cfgPath, true, RuntimeCallbacks{
+		CurrentState: func(ctx context.Context) (CurrentRawState, *store.Store) {
+			return CurrentRawState{
+				DBDriver:   "mysql",
+				MySQLDSN:   "secretuser:secretpw@tcp(10.20.30.40:3306)/prod",
+				SQLitePath: "/secret/path.db",
+			}, st
+		},
+	})
+	tok := svc.SetupToken()
+	if len(tok) != 16 {
+		t.Fatalf("expected 16-char generated setup token, got %q", tok)
+	}
+	mux := http.NewServeMux()
+	svc.RegisterRoutes(mux)
+
+	// 1. GET /status without token masks host/path/user
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on status, got %d", rec.Code)
+	}
+	var stResp struct {
+		TokenRequired bool                  `json:"tokenRequired"`
+		Current       CurrentConfigSnapshot `json:"current"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stResp); err != nil {
+		t.Fatal(err)
+	}
+	if !stResp.TokenRequired || stResp.Current.MySQLHost == "10.20.30.40" || stResp.Current.SQLitePath == "/secret/path.db" {
+		t.Fatalf("expected tokenRequired=true and masked config, got %+v", stResp)
+	}
+
+	// 2. GET /status with valid X-Setup-Token reveals sanitized config
+	reqAuth := httptest.NewRequest(http.MethodGet, "/api/v1/setup/status", nil)
+	reqAuth.Header.Set("X-Setup-Token", strings.ToLower(tok))
+	recAuth := httptest.NewRecorder()
+	mux.ServeHTTP(recAuth, reqAuth)
+	if err := json.Unmarshal(recAuth.Body.Bytes(), &stResp); err != nil {
+		t.Fatal(err)
+	}
+	if stResp.Current.MySQLHost != "10.20.30.40" {
+		t.Fatalf("expected unmasked host with valid token, got %+v", stResp)
+	}
+
+	// 3. POST /test without or wrong token returns 403 invalid_setup_token
+	for _, body := range []string{`{"dbDriver":"sqlite"}`, `{"dbDriver":"sqlite","setupToken":"WRONG"}`} {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/setup/test", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for body %s, got %d: %s", body, w.Code, w.Body.String())
+		}
+	}
+
+	// 4. POST /test with valid token succeeds (200)
+	okReq := httptest.NewRequest(http.MethodPost, "/api/v1/setup/test",
+		strings.NewReader(`{"dbDriver":"sqlite","sqlitePath":"`+filepath.ToSlash(st.Path)+`","setupToken":"`+tok+`"}`))
+	okReq.Header.Set("Content-Type", "application/json")
+	okRec := httptest.NewRecorder()
+	mux.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid token, got %d: %s", okRec.Code, okRec.Body.String())
+	}
+}

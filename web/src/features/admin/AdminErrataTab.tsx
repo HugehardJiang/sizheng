@@ -3,10 +3,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   EyeOff,
   Loader2,
   RefreshCw,
   Sparkles,
+  Trash2,
   Wrench,
   XCircle,
 } from 'lucide-react';
@@ -17,6 +19,7 @@ import {
   ApiError,
   fetchAdminPatches,
   fetchAdminReports,
+  pruneAdminPatches,
   publishAdminPatch,
   resolveAdminReport,
   revokeAdminPatch,
@@ -132,6 +135,16 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
   const [aiShowPrompt, setAiShowPrompt] = useState(false);
   const [aiApplying, setAiApplying] = useState(false);
   const [aiDialogError, setAiDialogError] = useState<string | null>(null);
+
+  // Hot-patch compaction export & prune state
+  const [showPruneBar, setShowPruneBar] = useState(false);
+  const [pruneMaxVersionInput, setPruneMaxVersionInput] = useState('');
+  const [pruning, setPruning] = useState(false);
+
+  const maxActivePatchVersion = useMemo(
+    () => patches.reduce((acc, p) => (p.patchVersion > acc ? p.patchVersion : acc), 0),
+    [patches],
+  );
 
   const aiBaseQuestion = aiDialogGroup
     ? getQuestionById?.(aiDialogGroup.courseId, aiDialogGroup.questionId)
@@ -444,6 +457,60 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
     }
   };
 
+  const handleExportPatchesPack = () => {
+    if (patches.length === 0) return;
+    const maxVer = maxActivePatchVersion;
+    const pack = {
+      schema: 'sizheng.patches.export.v1',
+      exportedAt: new Date().toISOString(),
+      courseFilter: courseFilter || '',
+      maxPatchVersion: maxVer,
+      count: patches.length,
+      patches,
+    };
+    const fileName = `sizheng-patches-${courseFilter || 'all'}-v${maxVer}.json`;
+    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+    setPruneMaxVersionInput(String(maxVer));
+    setNotice(
+      `已导出 ${patches.length} 条热补丁（最大版本 v${maxVer}）。本地合入基线命令：go run ./cmd/sizheng-compact --patches ${fileName}`,
+    );
+  };
+
+  const handlePruneCompactedPatches = async () => {
+    const parsed = Number.parseInt(pruneMaxVersionInput, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setError('请输入有效的补丁版本号上限（正整数）');
+      return;
+    }
+    setPruning(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await pruneAdminPatches(parsed, courseFilter || undefined);
+      setShowPruneBar(false);
+      setNotice(
+        `已清理 ${res.deleted} 条已合入旧补丁（版本 <= v${res.maxPatchVersion}），新增高版本补丁不受影响。`,
+      );
+      if (courseFilter) {
+        await Promise.resolve(onPatchesChanged?.(courseFilter));
+      } else {
+        await Promise.resolve(onPatchesChanged?.('mayuan'));
+        await Promise.resolve(onPatchesChanged?.('xigai'));
+      }
+      triggerReload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '清理补丁失败');
+    } finally {
+      setPruning(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -500,17 +567,94 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
           )}
         </div>
 
-        <Button
-          variant="outline"
-          size="xs"
-          onClick={triggerReload}
-          disabled={loading}
-          className="gap-1.5"
-        >
-          <RefreshCw aria-hidden="true" className={cn('size-3', loading && 'animate-spin')} />
-          <span>刷新</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {subView === 'patches' && patches.length > 0 && (
+            <>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={handleExportPatchesPack}
+                className="gap-1.5"
+              >
+                <Download aria-hidden="true" className="size-3" />
+                <span>导出补丁包</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setShowPruneBar((v) => {
+                    const next = !v;
+                    if (next && !pruneMaxVersionInput && maxActivePatchVersion > 0) {
+                      setPruneMaxVersionInput(String(maxActivePatchVersion));
+                    }
+                    return next;
+                  });
+                }}
+                className="gap-1.5 text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
+              >
+                <Trash2 aria-hidden="true" className="size-3" />
+                <span>清理已合入补丁</span>
+              </Button>
+            </>
+          )}
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={triggerReload}
+            disabled={loading}
+            className="gap-1.5"
+          >
+            <RefreshCw aria-hidden="true" className={cn('size-3', loading && 'animate-spin')} />
+            <span>刷新</span>
+          </Button>
+        </div>
       </div>
+
+      {subView === 'patches' && showPruneBar && (
+        <div className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs dark:border-amber-500/30 dark:bg-amber-950/20">
+          <div className="font-semibold text-amber-900 dark:text-amber-200">
+            安全清理已合入题库基线的旧补丁
+          </div>
+          <p className="leading-relaxed text-amber-800 dark:text-amber-300/90">
+            请仅在已使用导出的 JSON 补丁包运行 <code className="bui-mono">cmd/sizheng-compact</code>{' '}
+            合入基线、发版并完成 <code className="bui-mono">sizheng update</code>{' '}
+            后执行。系统仅删除版本号 <code className="bui-mono">&lt;= vN</code>{' '}
+            的旧补丁，发版期间新增的高版本补丁不会被误删。
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
+              <span>最大版本号</span>
+              <input
+                type="number"
+                min={1}
+                value={pruneMaxVersionInput}
+                onChange={(e) => setPruneMaxVersionInput(e.target.value)}
+                placeholder={String(maxActivePatchVersion || 1)}
+                className={cn(INPUT_CLASS, 'bui-mono h-8 w-24 py-0')}
+              />
+            </label>
+            <HoldButton
+              variant="danger"
+              holdDuration={1100}
+              disabled={pruning}
+              completeLabel="已清理"
+              onHoldComplete={() => void handlePruneCompactedPatches()}
+              className="h-8 min-w-36 px-3 text-xs"
+            >
+              {pruning ? '清理中…' : `长按清理 <= v${pruneMaxVersionInput || maxActivePatchVersion}`}
+            </HoldButton>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setShowPruneBar(false)}
+              disabled={pruning}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <InlineAlert
