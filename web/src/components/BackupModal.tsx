@@ -20,10 +20,10 @@ import {
   CardHeader,
   CardTitle,
   Dialog,
+  FloatingButtonGroup,
   HoldButton,
   InlineAlert,
   type InlineAlertTone,
-  SmoothTabs,
   SwitchPill,
   buttonVariants,
 } from './bui';
@@ -235,7 +235,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
 
   return (
     <div className="space-y-3.5 p-3.5 sm:space-y-4 sm:p-5">
-      <SmoothTabs
+      <FloatingButtonGroup
         items={tabItems}
         value={tab}
         onChange={(id) => {

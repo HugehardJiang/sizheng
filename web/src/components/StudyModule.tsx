@@ -31,7 +31,7 @@ import { NotesCard } from './NotesCard';
 import { PracticeView } from './PracticeView';
 import { type GradedState } from './practice/PracticeFeedback';
 import { SidebarDrawer, SidebarTree } from './SidebarTree';
-import { Button, InlineAlert, SmoothTabs, type SmoothTabItem } from './bui';
+import { Button, FloatingButtonGroup, type FloatingButtonItem, InlineAlert } from './bui';
 
 export type PracticeFilterMode = SectionPracticeFilterMode;
 
@@ -480,8 +480,8 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
       ...(counts.wrong > 0 ? [{ id: 'wrong' as const, label: '错题', count: counts.wrong }] : []),
     ];
 
-    const modeTabs: SmoothTabItem[] = useMemo(() => {
-      const items: SmoothTabItem[] = [{ id: 'notes', title: '背诵要点', icon: BookOpen }];
+    const modeTabs: FloatingButtonItem[] = useMemo(() => {
+      const items: FloatingButtonItem[] = [{ id: 'notes', title: '背诵要点', icon: BookOpen }];
       if (sectionQuestions.length > 0) {
         items.push({
           id: 'practice',
@@ -678,7 +678,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-                    <SmoothTabs
+                    <FloatingButtonGroup
                       items={modeTabs}
                       value={activeViewMode}
                       label="学习模式"

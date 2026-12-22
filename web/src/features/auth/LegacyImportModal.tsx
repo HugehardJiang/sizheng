@@ -20,11 +20,11 @@ import {
   Badge,
   Button,
   Dialog,
+  FloatingButtonGroup,
+  type FloatingButtonItem,
   InlineAlert,
-  SmoothTabs,
-  type SmoothTabItem,
-  VerificationCodeInput,
-  type VerificationVerifyResult,
+  OtpInput,
+  type OtpVerifyResult,
 } from '../../components/bui';
 import { mergeLegacyNormalizedProgress } from '../../db';
 import { FOCUS_RING } from '../../lib/motion';
@@ -48,7 +48,7 @@ export interface LegacyImportModalProps {
 type ImportTab = 'code' | 'json';
 type JsonSourceChoice = 'auto' | LegacySource;
 
-const IMPORT_TABS: SmoothTabItem[] = [
+const IMPORT_TABS: FloatingButtonItem[] = [
   { id: 'code', title: '6 位同步码迁入', icon: KeyRound },
   { id: 'json', title: 'JSON 备份导入', icon: FileJson },
 ];
@@ -177,7 +177,7 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
     onImportSuccess?.(nextSummary);
   };
 
-  const handleVerifyLegacyCode = async (code: string): Promise<VerificationVerifyResult> => {
+  const handleVerifyLegacyCode = async (code: string): Promise<OtpVerifyResult> => {
     setError(null);
     setSummary(null);
     try {
@@ -325,7 +325,7 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
     >
       <div className="space-y-4 p-4 sm:p-5">
         <div className="flex justify-center">
-          <SmoothTabs
+          <FloatingButtonGroup
             items={IMPORT_TABS}
             value={activeTab}
             onChange={(id) => {
@@ -333,6 +333,7 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
               setError(null);
             }}
             label="选择迁入方式"
+            className="w-full"
             tablistClassName="w-full"
             tabClassName="flex-1"
           />
@@ -439,9 +440,10 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
               <div className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
                 第二步：输入在「{SOURCE_LABELS[codeSource]}」生成的 6 位跨设备同步码
               </div>
-              <VerificationCodeInput
+              <OtpInput
                 key={`${codeSource}-${codeInputKey}`}
                 length={6}
+                mode="numeric"
                 label={`${SOURCE_LABELS[codeSource]} 6 位同步码`}
                 headerLeft={`从${SOURCE_LABELS[codeSource]}直连拉取`}
                 idleText="在旧站点击「备份与设置 → 跨设备云同步」生成 6 位码后输入"

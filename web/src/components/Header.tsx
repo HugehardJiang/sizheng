@@ -26,7 +26,15 @@ import { FOCUS_RING } from '../lib/motion';
 import { cn } from '../lib/utils';
 import type { ActiveTab, KnownCourseId, ThemeMode } from '../types';
 import type { FontScale } from '../utils/storage';
-import { Badge, BuugooLogo, Drawer, SmoothTabs, type SmoothTabItem, ThemeSwitch } from './bui';
+import {
+  Badge,
+  BuugooLogo,
+  CourseShareSheet,
+  Drawer,
+  LiquidTabBar,
+  type LiquidTabItem,
+  ThemeSwitch,
+} from './bui';
 
 const FONT_SCALE_LABELS: Record<FontScale, string> = {
   normal: '标准 A',
@@ -134,8 +142,8 @@ export const Header: React.FC<HeaderProps> = React.memo(
 
     const badgeCount = dueReviewCount > 0 ? dueReviewCount : wrongBookCount;
 
-    const navItems: SmoothTabItem[] = useMemo(() => {
-      const base: SmoothTabItem[] = [
+    const navItems: LiquidTabItem[] = useMemo(() => {
+      const base: LiquidTabItem[] = [
         { id: 'study', title: '学习刷题', icon: BookOpen },
         { id: 'mock', title: '全真模考', icon: Clock },
         {
@@ -177,34 +185,14 @@ export const Header: React.FC<HeaderProps> = React.memo(
               </span>
             </button>
 
-            {/* Compact BUI Course Pill Switcher (Alt+1 / Alt+2) */}
-            <div
-              role="group"
-              aria-label="切换思政科目"
-              className="inline-flex shrink-0 items-center rounded-full border border-zinc-200 bg-zinc-100/90 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              {courses.map((course) => {
-                const isActive = course.id === activeCourse;
-                return (
-                  <button
-                    key={course.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    title={`${course.name} (${course.hotkey})`}
-                    onClick={() => onCourseChange(course.id)}
-                    className={cn(
-                      'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors duration-150 ease-out whitespace-nowrap',
-                      isActive
-                        ? 'bg-zinc-950 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-                      FOCUS_RING,
-                    )}
-                  >
-                    {course.shortName}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Morphing Course Share Sheet (马原 / 习概, Alt+1 / Alt+2) */}
+            <CourseShareSheet
+              activeCourse={activeCourse}
+              courses={courses}
+              onCourseChange={onCourseChange}
+              countdownLabel={countdownLabel}
+              onEditExamDate={() => setEditingDate(true)}
+            />
 
             {editingDate ? (
               <input
@@ -236,14 +224,14 @@ export const Header: React.FC<HeaderProps> = React.memo(
             )}
           </div>
 
-          {/* Center (Desktop >= 1280px): BUI SmoothTabs Primary Navigation */}
+          {/* Center (Desktop >= 1280px): BUI LiquidTabBar Primary Mode Switcher */}
           <nav aria-label="主导航" className="hidden xl:flex xl:shrink-0">
-            <SmoothTabs
+            <LiquidTabBar
               items={navItems}
               value={activeTab}
               onChange={(id) => onTabChange(id as ActiveTab)}
               label="主导航"
-              tabClassName="px-2.5 py-1.5 text-xs min-[1440px]:px-3.5"
+              size="sm"
             />
           </nav>
 
@@ -370,13 +358,12 @@ export const Header: React.FC<HeaderProps> = React.memo(
           aria-label="主导航"
           className="flex justify-center border-t border-black/[0.06] px-2.5 py-1.5 xl:hidden dark:border-white/[0.08]"
         >
-          <SmoothTabs
+          <LiquidTabBar
             items={navItems}
             value={activeTab}
             onChange={(id) => onTabChange(id as ActiveTab)}
             label="主导航"
-            tablistClassName="w-full justify-between md:w-auto md:justify-center"
-            tabClassName="flex-1 justify-center gap-1 whitespace-nowrap px-1.5 py-1.5 text-[11px] sm:text-xs md:flex-none md:px-3.5 max-[380px]:[&_svg]:hidden"
+            size="md"
           />
         </nav>
 

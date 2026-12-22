@@ -44,8 +44,8 @@ import {
   CardContent,
   CardHeader,
   EmptyState,
+  FloatingButtonGroup,
   InlineAlert,
-  SmoothTabs,
   type SmoothTabItem,
   Spoiler,
 } from './bui';
@@ -523,7 +523,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                     );
                   })()
                 ) : (
-                  <SmoothTabs
+                  <FloatingButtonGroup
                     items={modeTabs}
                     value={mode}
                     onChange={(id) => {

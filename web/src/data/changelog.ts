@@ -18,6 +18,29 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.10.0',
+    date: '2026-12-22',
+    title: '全新弹性交互动效与导航升级',
+    highlights: [
+      {
+        tag: '优化',
+        text: '主导航升级为「液态胶囊栏（Liquid Tab Bar）」，支持滑动光晕跟随、当前标签平滑展开与错题角标弹跳动效，手机与桌面端均更清晰易点。',
+      },
+      {
+        tag: '优化',
+        text: '科目切换升级为「形态展开菜单（Share Sheet）」，点击顶部科目胶囊即可优雅展开查看马原 / 习概全称、快捷键与机考倒计时，同时释放手机端顶部栏空间。',
+      },
+      {
+        tag: '优化',
+        text: '全站选项卡切换升级为「悬浮弹性按钮组（Floating Button Group）」，支持悬停预览与双速弹性拉伸跟随动效。',
+      },
+      {
+        tag: '优化',
+        text: '6 位同步码与 8 位冲刺口令输入全面升级为全新「OTP 胶囊输入框」，支持逐格滑移聚焦框、粘贴逐字落入、校验折叠与绿色通过反馈，冲刺口令同时保留其他长度自由输入无缝切换。',
+      },
+    ],
+  },
+  {
     version: '1.9.0',
     date: '2026-12-22',
     title: '模考计时防误退与数据同步加固',

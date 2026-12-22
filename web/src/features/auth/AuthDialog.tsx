@@ -6,7 +6,13 @@ import {
   registerAccount,
   type UserDTO,
 } from '../../api';
-import { Button, Dialog, InlineAlert, SmoothTabs, type SmoothTabItem } from '../../components/bui';
+import {
+  Button,
+  Dialog,
+  FloatingButtonGroup,
+  type FloatingButtonItem,
+  InlineAlert,
+} from '../../components/bui';
 import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 import { useAuth } from './AuthContext';
@@ -28,7 +34,7 @@ const INPUT_CLASS = cn(
   FOCUS_RING,
 );
 
-const AUTH_TABS: SmoothTabItem[] = [
+const AUTH_TABS: FloatingButtonItem[] = [
   { id: 'login', title: '登录账号', icon: LogIn },
   { id: 'register', title: '3 秒注册', icon: UserPlus },
 ];
@@ -109,7 +115,7 @@ export const AuthDialog: React.FC<AuthDialogProps> = ({
     >
       <div className="space-y-4 p-4 sm:p-5">
         <div className="flex justify-center">
-          <SmoothTabs
+          <FloatingButtonGroup
             items={AUTH_TABS}
             value={mode}
             onChange={(id) => {
@@ -117,6 +123,7 @@ export const AuthDialog: React.FC<AuthDialogProps> = ({
               setError(null);
             }}
             label="登录或注册"
+            className="w-full"
             tablistClassName="w-full"
             tabClassName="flex-1"
           />

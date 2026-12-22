@@ -29,8 +29,8 @@ import {
   Dialog,
   InlineAlert,
   type InlineAlertTone,
-  VerificationCodeInput,
-  type VerificationVerifyResult,
+  OtpInput,
+  type OtpVerifyResult,
 } from './bui';
 
 interface CloudSyncModalProps {
@@ -161,7 +161,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
     }
   };
 
-  const handleVerifySyncCode = async (code: string): Promise<VerificationVerifyResult> => {
+  const handleVerifySyncCode = async (code: string): Promise<OtpVerifyResult> => {
     setAlert(null);
     try {
       const payload = await downloadCloudSync(code);
@@ -441,8 +441,9 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
             </Badge>
           </div>
 
-          <VerificationCodeInput
+          <OtpInput
             length={6}
+            mode="numeric"
             autoFocus
             label="6 位数字同步码"
             headerLeft="输入发送端 6 位同步码"

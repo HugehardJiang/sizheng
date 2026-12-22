@@ -239,7 +239,16 @@ describe('changelog helpers and user-facing purity', () => {
     const newVersions = CHANGELOG_ENTRIES.filter((entry, idx) =>
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
-    expect(newVersions).toEqual(['1.9.0', '1.8.1', '1.8.0', '1.7.0', '1.6.0', '1.5.2', '1.5.0']);
+    expect(newVersions).toEqual([
+      '1.10.0',
+      '1.9.0',
+      '1.8.1',
+      '1.8.0',
+      '1.7.0',
+      '1.6.0',
+      '1.5.2',
+      '1.5.0',
+    ]);
     expect(isChangelogEntryNew('1.4.0', '1.4.0', false)).toBe(false);
     expect(isChangelogEntryNew('1.8.0', null, true)).toBe(true);
     expect(isChangelogEntryNew('1.7.0', null, false)).toBe(false);

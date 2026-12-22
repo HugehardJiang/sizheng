@@ -32,7 +32,7 @@ import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/st
 import type { GradedState } from './practice/PracticeFeedback';
 import { PracticeView } from './PracticeView';
 import { ReviewQuestionCard } from './review/ReviewQuestionCard';
-import { Badge, Button, Card, EmptyState, HoldButton, SmoothTabs } from './bui';
+import { Badge, Button, Card, EmptyState, FloatingButtonGroup, HoldButton } from './bui';
 
 interface ReviewModuleProps {
   banks: BankMeta[];
@@ -364,12 +364,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       <div className="mx-auto max-w-5xl space-y-5 px-2.5 py-4 sm:px-6 sm:py-5">
         <div className="space-y-5">
           <div className="min-w-0 space-y-5">
-            {/* Sub-navigation SmoothTabs */}
+            {/* Sub-navigation FloatingButtonGroup */}
             <div
               className="bui-enter flex items-center justify-between gap-3"
               style={enterStyle(0)}
             >
-              <SmoothTabs
+              <FloatingButtonGroup
                 items={subTabs}
                 value={subTab}
                 onChange={(id) => setSubTab(id as ReviewSubTab)}
@@ -938,7 +938,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                     </p>
 
                     <div className="mt-4">
-                      <SmoothTabs
+                      <FloatingButtonGroup
                         items={multiScopeItems}
                         value={effectiveMultiScope}
                         onChange={(id) => setMultiScope(id as MultiScope)}

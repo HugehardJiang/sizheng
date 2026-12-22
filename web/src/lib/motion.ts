@@ -7,6 +7,19 @@ export const EASE_IN_OUT = [0.65, 0, 0.35, 1] as const;
 /** Critically damped spring for sliding tab pills & selection indicators. */
 export const SPRING_PILL = { type: 'spring', stiffness: 420, damping: 38 } as const;
 
+/** Dual-edge elastic blob springs for FloatingButtonGroup (leading departs faster than trailing). */
+export const SPRING_LEADING = { type: 'spring', stiffness: 480, damping: 32, mass: 0.9 } as const;
+export const SPRING_TRAILING = { type: 'spring', stiffness: 300, damping: 28, mass: 1.0 } as const;
+
+/** Snappy spring with subtle overshoot (~2-3%) for LiquidTabBar & OtpInput gliding ring. */
+export const SPRING_SNAPPY = { type: 'spring', stiffness: 440, damping: 32 } as const;
+
+/** Bouncy spring for unread badges & verified checkmark pops. */
+export const SPRING_BOUNCY = { type: 'spring', stiffness: 500, damping: 22 } as const;
+
+/** Smooth morphing spring for expandable Share Sheet menus. */
+export const SPRING_MORPH = { type: 'spring', stiffness: 360, damping: 32 } as const;
+
 /** Critically damped settle spring for layout / height transitions. */
 export const SPRING_SETTLE = { type: 'spring', duration: 0.38, bounce: 0 } as const;
 
