@@ -194,6 +194,17 @@ export const Header: React.FC<HeaderProps> = React.memo(
               onEditExamDate={() => setEditingDate(true)}
             />
 
+            {/* Desktop (>= 1024px): Left-aligned LiquidTabBar beside course selector */}
+            <nav aria-label="主导航" className="hidden lg:flex lg:shrink-0">
+              <LiquidTabBar
+                items={navItems}
+                value={activeTab}
+                onChange={(id) => onTabChange(id as ActiveTab)}
+                label="主导航"
+                size="sm"
+              />
+            </nav>
+
             {editingDate ? (
               <input
                 type="date"
@@ -223,17 +234,6 @@ export const Header: React.FC<HeaderProps> = React.memo(
               </button>
             )}
           </div>
-
-          {/* Center (Desktop >= 1280px): BUI LiquidTabBar Primary Mode Switcher */}
-          <nav aria-label="主导航" className="hidden xl:flex xl:shrink-0">
-            <LiquidTabBar
-              items={navItems}
-              value={activeTab}
-              onChange={(id) => onTabChange(id as ActiveTab)}
-              label="主导航"
-              size="sm"
-            />
-          </nav>
 
           {/* Right: Mobile = Search + Account + Control Sheet | Desktop = full bar */}
           <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
@@ -353,10 +353,10 @@ export const Header: React.FC<HeaderProps> = React.memo(
           </div>
         </div>
 
-        {/* Mobile & Tablet/Half-Screen Primary Navigation Row (< 1280px) */}
+        {/* Mobile & Narrow-Tablet Primary Navigation Row (< 1024px) */}
         <nav
           aria-label="主导航"
-          className="flex justify-center border-t border-black/[0.06] px-2.5 py-1.5 xl:hidden dark:border-white/[0.08]"
+          className="flex justify-center border-t border-black/[0.06] px-2.5 py-1.5 lg:hidden dark:border-white/[0.08]"
         >
           <LiquidTabBar
             items={navItems}

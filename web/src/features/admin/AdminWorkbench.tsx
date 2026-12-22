@@ -83,7 +83,7 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
           />
         ) : (
           <>
-            <div className="flex justify-start overflow-x-auto pb-0.5">
+            <div className="flex max-w-full justify-start">
               <FloatingButtonGroup
                 items={ADMIN_TABS}
                 value={activeTab}

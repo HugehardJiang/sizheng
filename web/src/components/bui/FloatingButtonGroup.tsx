@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import { animate, motion, useMotionValue, useTransform } from 'motion/react';
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FOCUS_RING,
   SPRING_LEADING,
@@ -60,6 +60,8 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
   const rectsRef = useRef<ButtonRect[]>([]);
   const activeLeftRef = useRef<number | null>(null);
   const activeTopRef = useRef<number | null>(null);
+  const didMountRef = useRef(false);
+  const allowsWrap = Boolean(tablistClassName?.includes('flex-wrap'));
 
   const blobLeft = useMotionValue(0);
   const blobRight = useMotionValue(0);
@@ -177,16 +179,38 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    const el = buttonRefs.current[selectedIndex];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+      });
+    }
+  }, [selectedIndex]);
+
   return (
-    <div className={cn('inline-flex max-w-full', className)}>
+    <div
+      className={cn(
+        'inline-flex max-w-full border border-black/[0.08] bg-zinc-100/90 shadow-[inset_0_1px_1px_rgba(0,0,0,0.04)] dark:border-white/[0.1] dark:bg-zinc-900/90 dark:shadow-[inset_0_1px_1px_rgba(0,0,0,0.35)]',
+        isWrapped ? 'rounded-2xl' : 'rounded-full',
+        allowsWrap ? 'overflow-hidden' : 'no-scrollbar overflow-x-auto',
+        className,
+      )}
+    >
       <div
         ref={trayRef}
         role="tablist"
         aria-label={label}
         onPointerLeave={() => setHoveredIndex(null)}
         className={cn(
-          'relative inline-flex max-w-full items-center gap-0.5 border border-black/[0.08] bg-zinc-100/90 p-1 shadow-[inset_0_1px_1px_rgba(0,0,0,0.04)] dark:border-white/[0.1] dark:bg-zinc-900/90 dark:shadow-[inset_0_1px_1px_rgba(0,0,0,0.35)]',
-          isWrapped ? 'rounded-2xl' : 'rounded-full',
+          'relative inline-flex items-center gap-0.5 p-1',
+          allowsWrap ? 'w-full' : 'w-max min-w-full',
           tablistClassName,
         )}
       >

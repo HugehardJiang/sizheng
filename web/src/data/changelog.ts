@@ -18,6 +18,21 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.10.2',
+    date: '2026-12-22',
+    title: '顶部导航排布与窄屏滑块框优化',
+    highlights: [
+      {
+        tag: '优化',
+        text: '桌面端顶部导航栏将液态模式切换胶囊移至科目选择器右侧靠左排布，整体视觉更紧凑协调。',
+      },
+      {
+        tag: '优化',
+        text: '修复窄屏与手机端横向滑动选项卡时外层胶囊底框随内容移出屏幕或被截断的显示问题，滑动时自动聚焦当前选中项。',
+      },
+    ],
+  },
+  {
     version: '1.10.1',
     date: '2026-12-22',
     title: '导航亮色适配与交互细节全站统一',
