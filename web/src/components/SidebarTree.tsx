@@ -5,7 +5,7 @@ import { EASE_OUT, FOCUS_RING_INSET } from '../lib/motion';
 import { cn } from '../lib/utils';
 import type { BankFilter, BankMeta, ChapterMeta, Question, QuestionRecord } from '../types';
 import { resolveExcludedSectionSet } from '../utils/examGenerator';
-import { Card, Drawer, SwitchPill } from './bui';
+import { Card, Drawer, ShareSheetSelect, type ShareSheetOption, SwitchPill } from './bui';
 
 interface SidebarTreeProps {
   chapters: ChapterMeta[];
@@ -198,25 +198,45 @@ export const SidebarTree: React.FC<SidebarTreeProps> = React.memo(
               </span>
             </div>
 
-            <select
-              value={activeBank}
-              onChange={(e) => onChangeBank(e.target.value as BankFilter)}
-              aria-label="选择题库"
-              className={cn(
-                'w-full cursor-pointer rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-900 transition-colors duration-150',
-                'hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:focus-visible:ring-zinc-500',
-              )}
-            >
-              <option value="all">
-                全部题库 ({dedupeEnabled && dedupedAllCount ? dedupedAllCount : allTotal}题)
-              </option>
-              {banks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.totalCount}题)
-                </option>
-              ))}
-            </select>
+            {(() => {
+              const allCount = dedupeEnabled && dedupedAllCount ? dedupedAllCount : allTotal;
+              const bankOptions: ShareSheetOption[] = [
+                {
+                  id: 'all',
+                  title: '全部题库',
+                  monogram: '全',
+                  subtitle:
+                    dedupeEnabled && savedDuplicates > 0
+                      ? '已自动合并重复题，覆盖本科目全库'
+                      : '覆盖本科目全部题库',
+                  badge: `${allCount} 题`,
+                },
+                ...banks.map((b) => {
+                  const isCurated = curatedBank?.id === b.id;
+                  return {
+                    id: b.id,
+                    title: b.name,
+                    monogram: isCurated ? '精' : b.name.slice(0, 1),
+                    subtitle: b.description || undefined,
+                    badge: `${b.totalCount} 题`,
+                    accent: isCurated ? ('emerald' as const) : ('default' as const),
+                  };
+                }),
+              ];
+              const activeObj = bankOptions.find((o) => o.id === activeBank) ?? bankOptions[0];
+              return (
+                <ShareSheetSelect
+                  title="选择题库"
+                  ariaLabel="选择题库"
+                  options={bankOptions}
+                  value={activeBank}
+                  onChange={(id) => onChangeBank(id as BankFilter)}
+                  triggerLabel={activeObj?.title ?? '全部题库'}
+                  triggerMeta={activeObj?.badge}
+                  footerNote={`共 ${bankOptions.length} 个可选范围`}
+                />
+              );
+            })()}
 
             {curatedBank && activeBank !== curatedBank.id && (
               <button

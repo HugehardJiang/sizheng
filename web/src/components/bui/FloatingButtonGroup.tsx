@@ -53,11 +53,13 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
   );
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
+  const [isWrapped, setIsWrapped] = useState(false);
 
   const trayRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const rectsRef = useRef<ButtonRect[]>([]);
   const activeLeftRef = useRef<number | null>(null);
+  const activeTopRef = useRef<number | null>(null);
 
   const blobLeft = useMotionValue(0);
   const blobRight = useMotionValue(0);
@@ -70,20 +72,30 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
 
   const animateToRect = useCallback(
     (rect: ButtonRect, immediate: boolean) => {
-      blobTop.set(rect.top);
-      blobHeight.set(rect.height);
-
       if (immediate || prefersReducedMotion() || activeLeftRef.current === null) {
         blobLeft.jump(rect.left);
         blobRight.jump(rect.right);
+        blobTop.jump(rect.top);
+        blobHeight.jump(rect.height);
         activeLeftRef.current = rect.left;
+        activeTopRef.current = rect.top;
         return;
       }
 
       const movingRight = rect.left >= activeLeftRef.current;
+      const changedRow =
+        activeTopRef.current !== null && Math.abs(rect.top - activeTopRef.current) > 2;
       activeLeftRef.current = rect.left;
+      activeTopRef.current = rect.top;
 
       // Leading edge departs faster than trailing edge for elastic stretch-and-gather feel.
+      if (changedRow) {
+        animate(blobTop, rect.top, SPRING_LEADING);
+        animate(blobHeight, rect.height, SPRING_LEADING);
+      } else {
+        blobTop.jump(rect.top);
+        blobHeight.jump(rect.height);
+      }
       if (movingRight) {
         animate(blobRight, rect.right, SPRING_LEADING);
         animate(blobLeft, rect.left, SPRING_TRAILING);
@@ -99,22 +111,33 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
     (immediate: boolean) => {
       const tray = trayRef.current;
       if (!tray) return;
-      const trayRect = tray.getBoundingClientRect();
       const nextRects: ButtonRect[] = [];
+      let wrapped = false;
+      let firstTop: number | null = null;
       for (let i = 0; i < count; i += 1) {
         const el = buttonRefs.current[i];
         if (!el) {
           nextRects.push({ left: 0, right: 0, top: 0, height: 0 });
           continue;
         }
-        const r = el.getBoundingClientRect();
+        // offset* values share the tray's padding-box coordinate system, avoiding 1px border drift.
+        const top = el.offsetTop;
+        const left = el.offsetLeft;
+        const height = el.offsetHeight;
+        const width = el.offsetWidth;
+        if (firstTop === null) {
+          firstTop = top;
+        } else if (Math.abs(top - firstTop) > 4) {
+          wrapped = true;
+        }
         nextRects.push({
-          left: r.left - trayRect.left,
-          right: r.right - trayRect.left,
-          top: r.top - trayRect.top,
-          height: r.height,
+          left,
+          right: left + width,
+          top,
+          height,
         });
       }
+      setIsWrapped(wrapped);
       rectsRef.current = nextRects;
       const targetRect = nextRects[targetIndex];
       if (targetRect && targetRect.right > targetRect.left) {
@@ -136,8 +159,12 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
       measureAndSync(true);
     });
     ro.observe(tray);
+    for (let i = 0; i < count; i += 1) {
+      const el = buttonRefs.current[i];
+      if (el) ro.observe(el);
+    }
     return () => ro.disconnect();
-  }, [measureAndSync]);
+  }, [measureAndSync, count]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     const nextIdx = resolveRovingTabIndex(e.key, idx, count);
@@ -158,7 +185,8 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
         aria-label={label}
         onPointerLeave={() => setHoveredIndex(null)}
         className={cn(
-          'relative inline-flex max-w-full items-center gap-0.5 rounded-full border border-black/[0.08] bg-zinc-100/90 p-1 shadow-[inset_0_1px_1px_rgba(0,0,0,0.04)] dark:border-white/[0.1] dark:bg-zinc-900/90 dark:shadow-[inset_0_1px_1px_rgba(0,0,0,0.35)]',
+          'relative inline-flex max-w-full items-center gap-0.5 border border-black/[0.08] bg-zinc-100/90 p-1 shadow-[inset_0_1px_1px_rgba(0,0,0,0.04)] dark:border-white/[0.1] dark:bg-zinc-900/90 dark:shadow-[inset_0_1px_1px_rgba(0,0,0,0.35)]',
+          isWrapped ? 'rounded-2xl' : 'rounded-full',
           tablistClassName,
         )}
       >
@@ -166,7 +194,7 @@ export const FloatingButtonGroup: React.FC<FloatingButtonGroupProps> = ({
           aria-hidden="true"
           data-hover={isHoverPreview ? 'true' : undefined}
           className={cn(
-            'pointer-events-none absolute left-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.10),0_0_0_1px_rgba(0,0,0,0.04)] transition-opacity duration-150 dark:bg-zinc-800 dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]',
+            'pointer-events-none absolute top-0 left-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.10),0_0_0_1px_rgba(0,0,0,0.04)] transition-opacity duration-150 dark:bg-zinc-800 dark:shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]',
             ready ? (isHoverPreview ? 'opacity-80' : 'opacity-100') : 'opacity-0',
           )}
           style={{

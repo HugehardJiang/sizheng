@@ -30,6 +30,7 @@ import {
   Button,
   Dialog,
   EmptyState,
+  FloatingButtonGroup,
   HoldButton,
   InlineAlert,
   SwitchPill,
@@ -516,32 +517,16 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-full border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900">
-            <button
-              type="button"
-              onClick={() => setSubView('reports')}
-              className={cn(
-                'cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                subView === 'reports'
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-              )}
-            >
-              纠错工单
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubView('patches')}
-              className={cn(
-                'cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                subView === 'patches'
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-              )}
-            >
-              已生效热补丁
-            </button>
-          </div>
+          <FloatingButtonGroup
+            size="sm"
+            items={[
+              { id: 'reports', title: '纠错工单' },
+              { id: 'patches', title: '已生效热补丁' },
+            ]}
+            value={subView}
+            onChange={(id) => setSubView(id as 'reports' | 'patches')}
+            label="纠错视图切换"
+          />
 
           <select
             aria-label="按科目筛选"

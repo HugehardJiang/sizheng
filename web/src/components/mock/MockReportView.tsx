@@ -12,9 +12,9 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  FloatingButtonGroup,
   ProgressRing,
   RollingNumber,
-  SmoothTabs,
   StatusPill,
 } from '../bui';
 import { formatCountdown } from './mockConstants';
@@ -283,11 +283,12 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
       <Card radius="2xl" className="bui-enter" style={enterStyle(1)}>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-4">
           <CardTitle className="text-sm">逐题复盘</CardTitle>
-          <SmoothTabs
+          <FloatingButtonGroup
             items={filterItems}
             value={reviewFilter}
             onChange={(id) => setReviewFilter(id as ReviewFilter)}
             label="复盘题目筛选"
+            tablistClassName="flex-wrap gap-0.5"
           />
         </CardHeader>
 

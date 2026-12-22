@@ -32,6 +32,11 @@ export {
   type OtpVerifyResult,
 } from './OtpInput';
 export {
+  ShareSheetSelect,
+  type ShareSheetOption,
+  type ShareSheetSelectProps,
+} from './ShareSheetSelect';
+export {
   type OtpCellMetrics,
   computeLiquidLean,
   computeOtpMetrics,

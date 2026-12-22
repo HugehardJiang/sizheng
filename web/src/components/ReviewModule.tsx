@@ -32,7 +32,16 @@ import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/st
 import type { GradedState } from './practice/PracticeFeedback';
 import { PracticeView } from './PracticeView';
 import { ReviewQuestionCard } from './review/ReviewQuestionCard';
-import { Badge, Button, Card, EmptyState, FloatingButtonGroup, HoldButton } from './bui';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  FloatingButtonGroup,
+  HoldButton,
+  ShareSheetSelect,
+  type ShareSheetOption,
+} from './bui';
 
 interface ReviewModuleProps {
   banks: BankMeta[];
@@ -470,87 +479,35 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                 {/* Filter, Tier Switch & Action Toolbar Card */}
                 <Card radius="2xl" className="bui-enter space-y-3 p-4" style={enterStyle(2)}>
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div
-                      role="tablist"
-                      aria-label="错题分类切换"
-                      className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 dark:border-zinc-800 dark:bg-zinc-900/80"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={wrongView === 'active'}
-                        onClick={() => setWrongView('active')}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors duration-150',
-                          wrongView === 'active'
-                            ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-950 dark:text-zinc-50'
-                            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-                          FOCUS_RING,
-                        )}
-                      >
-                        <span>待攻克</span>
-                        <span className="bui-mono rounded-full bg-zinc-100 px-1.5 py-0.2 text-[10px] font-semibold text-zinc-700 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
-                          {wrongQuestions.length}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={wrongView === 'mastered'}
-                        onClick={() => setWrongView('mastered')}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors duration-150',
-                          wrongView === 'mastered'
-                            ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-950 dark:text-zinc-50'
-                            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-                          FOCUS_RING,
-                        )}
-                      >
-                        <span>已掌握 · 曾错</span>
-                        <span className="bui-mono rounded-full bg-emerald-50 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 tabular-nums dark:bg-emerald-500/15 dark:text-emerald-300">
-                          {masteredWrongQuestions.length}
-                        </span>
-                      </button>
-                    </div>
+                    <FloatingButtonGroup
+                      size="sm"
+                      items={[
+                        { id: 'active', title: '待攻克', badge: wrongQuestions.length },
+                        {
+                          id: 'mastered',
+                          title: '已掌握 · 曾错',
+                          badge: masteredWrongQuestions.length,
+                        },
+                      ]}
+                      value={wrongView}
+                      onChange={(id) => setWrongView(id as 'active' | 'mastered')}
+                      label="错题分类切换"
+                    />
 
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                         归档方式
                       </span>
-                      <div
-                        role="group"
-                        aria-label="错题归档方式"
-                        className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
-                      >
-                        <button
-                          type="button"
-                          aria-pressed={wrongBookMode === 'spaced'}
-                          onClick={() => onChangeWrongBookMode('spaced')}
-                          className={cn(
-                            'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
-                            wrongBookMode === 'spaced'
-                              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                              : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-                            FOCUS_RING,
-                          )}
-                        >
-                          自动归档
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={wrongBookMode === 'manual'}
-                          onClick={() => onChangeWrongBookMode('manual')}
-                          className={cn(
-                            'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
-                            wrongBookMode === 'manual'
-                              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                              : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
-                            FOCUS_RING,
-                          )}
-                        >
-                          手动掌握
-                        </button>
-                      </div>
+                      <FloatingButtonGroup
+                        size="sm"
+                        items={[
+                          { id: 'spaced', title: '自动归档' },
+                          { id: 'manual', title: '手动掌握' },
+                        ]}
+                        value={wrongBookMode}
+                        onChange={(id) => onChangeWrongBookMode(id as WrongBookMode)}
+                        label="错题归档方式"
+                      />
                     </div>
                   </div>
 
@@ -562,22 +519,28 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-zinc-200/70 pt-3 dark:border-zinc-800/80">
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label="按章节筛选错题"
-                        value={chapterFilter}
-                        onChange={(e) => setChapterFilter(e.target.value)}
-                        className={cn(
-                          'h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
-                          FOCUS_RING,
-                        )}
-                      >
-                        <option value="all">全部章节</option>
-                        {scopedChapters.map((ch) => (
-                          <option key={ch.id} value={ch.id}>
-                            {ch.title} {ch.index > 0 ? ch.subtitle : ''}
-                          </option>
-                        ))}
-                      </select>
+                      {(() => {
+                        const chapterOpts: ShareSheetOption[] = [
+                          { id: 'all', title: '全部章节', monogram: '全' },
+                          ...scopedChapters.map((ch) => ({
+                            id: ch.id,
+                            title: ch.title,
+                            subtitle: ch.index > 0 ? ch.subtitle : undefined,
+                            monogram: ch.index === 0 ? '导' : String(ch.index),
+                          })),
+                        ];
+                        return (
+                          <ShareSheetSelect
+                            title="按章节筛选错题"
+                            ariaLabel="按章节筛选错题"
+                            options={chapterOpts}
+                            value={chapterFilter}
+                            onChange={(id) => setChapterFilter(id)}
+                            className="w-44 sm:w-52"
+                            footerNote={`共 ${scopedChapters.length} 章可选`}
+                          />
+                        );
+                      })()}
 
                       {excludedSectionSet.size > 0 && (
                         <button

@@ -18,6 +18,25 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.10.1',
+    date: '2026-12-22',
+    title: '导航亮色适配与交互细节全站统一',
+    highlights: [
+      {
+        tag: '优化',
+        text: '液态胶囊导航栏在亮色模式下适配为「白底黑块」清爽风格，暗色模式保持深底白块高对比显示。',
+      },
+      {
+        tag: '优化',
+        text: '题库选择、错题章节筛选与笔记小节选择全面升级为形态展开菜单（Share Sheet），展开即可清晰浏览各套题库说明与题量；模考大厅、模考复盘与错题本内全部选项卡统一升级为悬浮弹性按钮组。',
+      },
+      {
+        tag: '优化',
+        text: '修复悬浮弹性按钮组选中滑块纵向偏移、液态导航展开抖动及 OTP 输入校验摇晃时焦点偶发丢失等显示细节。',
+      },
+    ],
+  },
+  {
     version: '1.10.0',
     date: '2026-12-22',
     title: '全新弹性交互动效与导航升级',

@@ -64,10 +64,8 @@ export const LiquidTabBar: React.FC<LiquidTabBarProps> = ({
       const activeEl = tabRefs.current[selectedIndex];
       if (!bar || !activeEl) return;
 
-      const barRect = bar.getBoundingClientRect();
-      const elRect = activeEl.getBoundingClientRect();
-      const left = elRect.left - barRect.left;
-      const width = elRect.width;
+      const left = activeEl.offsetLeft;
+      const width = activeEl.offsetWidth;
       pillBoundsRef.current = { left, right: left + width };
 
       if (width <= 0) return;
@@ -92,7 +90,8 @@ export const LiquidTabBar: React.FC<LiquidTabBarProps> = ({
     const bar = barRef.current;
     if (!bar || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(() => {
-      syncPill(true);
+      // Smoothly track label unfold width changes instead of snapping abruptly.
+      syncPill(false);
     });
     ro.observe(bar);
     const activeEl = tabRefs.current[selectedIndex];
@@ -142,15 +141,15 @@ export const LiquidTabBar: React.FC<LiquidTabBarProps> = ({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       className={cn(
-        'relative inline-flex items-center gap-0.5 rounded-full bg-zinc-950 p-1 text-zinc-400 shadow-[0_6px_18px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.08)] dark:bg-zinc-900 dark:ring-1 dark:ring-white/[0.14] dark:shadow-[0_8px_22px_rgba(0,0,0,0.5)]',
+        'relative inline-flex items-center gap-0.5 rounded-full bg-white p-1 text-zinc-500 ring-1 ring-black/[0.09] shadow-[0_2px_10px_rgba(0,0,0,0.06)] dark:bg-zinc-900 dark:text-zinc-400 dark:ring-white/[0.14] dark:shadow-[0_8px_22px_rgba(0,0,0,0.5)]',
         className,
       )}
     >
-      {/* White active liquid pill */}
+      {/* Active liquid pill: black in light mode, white in dark mode */}
       <motion.span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.2)] transition-opacity duration-150',
+          'pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-zinc-950 shadow-[0_2px_8px_rgba(0,0,0,0.18)] transition-opacity duration-150 dark:bg-white dark:shadow-[0_2px_8px_rgba(0,0,0,0.28)]',
           ready ? 'opacity-100' : 'opacity-0',
         )}
         style={{
@@ -182,8 +181,8 @@ export const LiquidTabBar: React.FC<LiquidTabBarProps> = ({
               'relative z-10 inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full font-semibold transition-[color,transform] duration-150 active:scale-95',
               isSm ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-xs sm:h-9 sm:px-3.5',
               isSelected
-                ? 'text-zinc-950'
-                : 'text-zinc-400 hover:text-zinc-100',
+                ? 'text-white dark:text-zinc-950'
+                : 'text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
               FOCUS_RING,
             )}
           >
@@ -206,8 +205,8 @@ export const LiquidTabBar: React.FC<LiquidTabBarProps> = ({
                       item.badgeTone === 'danger'
                         ? 'bg-rose-500 text-white'
                         : isSelected
-                          ? 'bg-zinc-950 text-white'
-                          : 'bg-white text-zinc-950',
+                          ? 'bg-white text-zinc-950 dark:bg-zinc-950 dark:text-white'
+                          : 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950',
                     )}
                   >
                     {item.badge}

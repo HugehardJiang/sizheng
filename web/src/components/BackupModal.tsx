@@ -24,6 +24,7 @@ import {
   HoldButton,
   InlineAlert,
   type InlineAlertTone,
+  ShareSheetSelect,
   SwitchPill,
   buttonVariants,
 } from './bui';
@@ -458,21 +459,20 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
       ) : (
         <div className="space-y-4">
           <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <select
-              aria-label="选择要编辑的小节"
+            <ShareSheetSelect
+              title="选择要编辑的小节"
+              ariaLabel="选择要编辑的小节"
               value={selectedSecId}
-              onChange={(e) => handleSelectSection(e.target.value)}
-              className={cn(
-                'h-8 w-full max-w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 sm:w-auto sm:max-w-[320px] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
-                FOCUS_RING,
-              )}
-            >
-              {allSections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.chapterTitle} · {s.title}
-                </option>
-              ))}
-            </select>
+              onChange={(id) => handleSelectSection(id)}
+              options={allSections.map((s) => ({
+                id: s.id,
+                title: s.title,
+                subtitle: s.chapterTitle,
+                monogram: s.chapterTitle.slice(0, 1),
+              }))}
+              className="w-full sm:w-72"
+              footerNote={`共 ${allSections.length} 个小节`}
+            />
 
             <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <label

@@ -59,8 +59,31 @@ export const OtpInput: React.FC<OtpInputProps> = ({
   const [status, setStatus] = useState<OtpStatus>('idle');
   const [errorText, setErrorText] = useState('');
   const [pastedBatch, setPastedBatch] = useState(false);
-  const [shakeNonce, setShakeNonce] = useState(0);
+  const [shaking, setShaking] = useState(false);
+  const shakeTimerRef = useRef<number | null>(null);
   const [metrics, setMetrics] = useState<OtpCellMetrics>(() => computeOtpMetrics(320, length));
+
+  const triggerShake = () => {
+    if (shakeTimerRef.current !== null) {
+      window.clearTimeout(shakeTimerRef.current);
+    }
+    setShaking(false);
+    window.requestAnimationFrame(() => {
+      setShaking(true);
+      shakeTimerRef.current = window.setTimeout(() => {
+        setShaking(false);
+        shakeTimerRef.current = null;
+      }, 450);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+      }
+    };
+  }, []);
 
   const trayRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -111,7 +134,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
         setErrorText(
           (typeof res === 'object' && res?.error) ? res.error : defaultErrorText,
         );
-        setShakeNonce((n) => n + 1);
+        triggerShake();
         window.setTimeout(() => {
           inputRef.current?.focus();
         }, 40);
@@ -119,7 +142,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
     } catch (err) {
       setStatus('invalid');
       setErrorText(err instanceof Error ? err.message : defaultErrorText);
-      setShakeNonce((n) => n + 1);
+      triggerShake();
       window.setTimeout(() => {
         inputRef.current?.focus();
       }, 40);
@@ -199,9 +222,8 @@ export const OtpInput: React.FC<OtpInputProps> = ({
         }}
         className={cn(
           'relative flex w-full cursor-text items-center justify-center rounded-[19px] bg-white p-[5px] shadow-[0_0_0_1px_rgba(0,0,0,0.08),0_4px_14px_rgba(0,0,0,0.06)] dark:bg-zinc-900 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.11),0_6px_20px_rgba(0,0,0,0.45)]',
-          status === 'invalid' && 'bui-otp-shake',
+          shaking && 'bui-otp-shake',
         )}
-        key={shakeNonce > 0 && status === 'invalid' ? `shake-${shakeNonce}` : 'tray'}
       >
         {/* Transparent native input overlay (16px font avoids iOS zoom) */}
         <input
@@ -221,6 +243,12 @@ export const OtpInput: React.FC<OtpInputProps> = ({
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           onChange={(e) => applyValue(e.target.value, false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && status === 'invalid' && value.length === length) {
+              e.preventDefault();
+              void runVerify(value);
+            }
+          }}
           onPaste={(e) => {
             const text = e.clipboardData?.getData('text') ?? '';
             if (!text) return;

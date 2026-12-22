@@ -15,8 +15,8 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  FloatingButtonGroup,
   InlineAlert,
-  SmoothTabs,
   StatusPill,
   SwitchPill,
 } from '../bui';
@@ -135,7 +135,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         </div>
 
         <div className="mt-6 flex justify-center">
-          <SmoothTabs
+          <FloatingButtonGroup
             items={sourceItems}
             value={examSource}
             onChange={(id) => onChangeSource(id as MockExamSource)}

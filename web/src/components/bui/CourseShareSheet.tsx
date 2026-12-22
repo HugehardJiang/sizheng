@@ -41,10 +41,12 @@ export const CourseShareSheet: React.FC<CourseShareSheetProps> = ({
     if (el && typeof window !== 'undefined') {
       const rect = el.getBoundingClientRect();
       const vw = window.innerWidth;
+      const vh = window.innerHeight;
       const width = Math.min(340, vw - 24);
       const left = Math.max(12, Math.min(rect.left, vw - width - 12));
-      const top = Math.min(rect.top, window.innerHeight - 280);
-      setCoords({ top: Math.max(10, top), left, width });
+      const estimatedH = Math.min(vh - 24, 156 + courses.length * 64);
+      const top = Math.max(12, Math.min(rect.top, vh - estimatedH - 12));
+      setCoords({ top, left, width });
     }
     setOpen(true);
   };
@@ -76,7 +78,7 @@ export const CourseShareSheet: React.FC<CourseShareSheetProps> = ({
       ? createPortal(
           <AnimatePresence>
             {open && (
-              <div className="fixed inset-0 z-50" role="presentation">
+              <div className="fixed inset-0 z-[70]" role="presentation">
                 {/* Soft transparent backdrop for outside-click dismissal */}
                 <motion.div
                   initial={{ opacity: 0 }}
@@ -112,7 +114,7 @@ export const CourseShareSheet: React.FC<CourseShareSheetProps> = ({
                     width: coords.width,
                     transformOrigin: 'top left',
                   }}
-                  className="fixed overflow-hidden border border-black/[0.08] bg-white p-3.5 text-zinc-950 shadow-[0_18px_48px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06)] dark:border-white/[0.12] dark:bg-zinc-900 dark:text-zinc-50 dark:shadow-[0_22px_54px_rgba(0,0,0,0.65)]"
+                  className="fixed flex max-h-[calc(100vh-24px)] flex-col overflow-hidden border border-black/[0.08] bg-white p-3.5 text-zinc-950 shadow-[0_18px_48px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06)] dark:border-white/[0.12] dark:bg-zinc-900 dark:text-zinc-50 dark:shadow-[0_22px_54px_rgba(0,0,0,0.65)]"
                 >
                   {/* Header with per-character staggered title */}
                   <div className="flex items-center justify-between gap-2 pb-2.5">
