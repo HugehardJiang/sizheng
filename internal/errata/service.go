@@ -661,19 +661,17 @@ func (s *Service) SubmitReportWithOptions(ctx context.Context, user auth.UserDTO
 		}
 	}
 
-	if qOK, qReason := antiabuse.CheckContentQuality(detail); !qOK {
-		return nil, fmt.Errorf("%w: %s", ErrLowQualityContent, qReason)
-	}
-	if s.filter != nil {
-		verdict := s.filter.Check(detail)
-		if verdict.Verdict == community.VerdictBlock {
-			if user.Role != "admin" {
-				_, _ = s.guard.RecordStrike(ctx, user.ID, 1)
-			}
-			return nil, fmt.Errorf("%w: %s", ErrContentBlocked, verdict.Reason)
-		}
-	}
 	if user.Role != "admin" {
+		if qOK, qReason := antiabuse.CheckContentQuality(detail); !qOK {
+			return nil, fmt.Errorf("%w: %s", ErrLowQualityContent, qReason)
+		}
+		if s.filter != nil {
+			verdict := s.filter.Check(detail)
+			if verdict.Verdict == community.VerdictBlock {
+				_, _ = s.guard.RecordStrike(ctx, user.ID, 1)
+				return nil, fmt.Errorf("%w: %s", ErrContentBlocked, verdict.Reason)
+			}
+		}
 		if isDup, _ := s.guard.CheckDuplicateOrRaid(ctx, "errata", user.ID, antiabuse.NormalizeText(detail)); isDup {
 			return nil, ErrDuplicateContent
 		}

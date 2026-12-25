@@ -3,6 +3,7 @@ package errata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -305,5 +306,71 @@ func TestPrunePatchesUpToPreservesNewerVersions(t *testing.T) {
 	}
 	if len(remaining) != 1 || remaining[0].QuestionID != "xigai:q3" {
 		t.Fatalf("expected only xigai:q3 (v%d) to remain, got %+v", v3, remaining)
+	}
+}
+
+type staticAnswerChecker bool
+
+func (s staticAnswerChecker) HasAnswered(_ context.Context, _ int64, _, _ string) (bool, error) {
+	return bool(s), nil
+}
+
+func TestAdminSubmitErrataFromCommentBypassesGuards(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "admin_errata.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	authSvc := auth.NewService(st, httpx.DefaultIPExtractor())
+	adm, err := authSvc.CreateUserCLI(ctx, "adm_comment", "Password123", "Adm", "", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stu, err := authSvc.CreateUserCLI(ctx, "stu_comment", "Password123", "Stu", "", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := NewService(ctx, st, []string{"mayuan", "xigai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetAnswerChecker(staticAnswerChecker(false))
+
+	// Normal user who has not answered must still be blocked by answer-gating.
+	_, err = svc.SubmitReportWithOptions(ctx, *stu, SubmitReportOptions{
+		CourseID:        "mayuan",
+		QuestionID:      "mayuan:q-comment-1",
+		Category:        "wrong_answer",
+		SuggestedAnswer: "B",
+		Detail:          "这题答案好像应该是B",
+	})
+	if !errors.Is(err, ErrAnswerRequired) {
+		t.Fatalf("expected ErrAnswerRequired for unanswered student, got %v", err)
+	}
+
+	// Admin quoting a noisy/repetitive comment succeeds even without answering.
+	rep, err := svc.SubmitReportWithOptions(ctx, *adm, SubmitReportOptions{
+		CourseID:        "mayuan",
+		QuestionID:      "mayuan:q-comment-1",
+		Category:        "wrong_answer",
+		SuggestedAnswer: "B",
+		Detail:          "[评论转报错 @stu] 答案错了啊啊啊啊选B",
+	})
+	if err != nil {
+		t.Fatalf("expected admin report from comment to succeed, got %v", err)
+	}
+	if rep.Status != "open" || rep.QuestionID != "mayuan:q-comment-1" {
+		t.Fatalf("unexpected admin report: %+v", rep)
+	}
+
+	groups, err := svc.AdminListReportGroups(ctx, "open", "mayuan")
+	if err != nil {
+		t.Fatalf("AdminListReportGroups: %v", err)
+	}
+	if len(groups) != 1 || groups[0].QuestionID != "mayuan:q-comment-1" || groups[0].OpenCount != 1 {
+		t.Fatalf("expected admin report group to appear, got %+v", groups)
 	}
 }

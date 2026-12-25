@@ -88,6 +88,7 @@ import {
   QuestionErrataSection,
   useMyErrataStatus,
 } from './features/errata';
+import { normalizeSeasonalTheme, type SeasonalTheme } from './features/seasonal';
 import { useConfigureFocusTools } from './hooks/useFocusTools';
 import { EASE_OUT, prefersReducedMotion } from './lib/motion';
 import type {
@@ -177,6 +178,7 @@ import { decryptVaultWithRawKey } from './utils/vaultCrypto';
 
 const AdminWorkbenchLazy = lazy(() => import('./features/admin'));
 const SetupWizardModal = lazy(() => import('./features/setup'));
+const SeasonalThemeLayerLazy = lazy(() => import('./features/seasonal/SeasonalThemeLayer'));
 
 const GOAL_CYCLE = [20, 30, 50, 80] as const;
 const FONT_SCALE_CYCLE: FontScale[] = ['normal', 'large', 'xlarge'];
@@ -380,6 +382,9 @@ function AppShell() {
   const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
   const [communitySeen, setCommunitySeen] = useState<boolean>(() => loadCommunityPromptSeen());
   const [communityManualOpen, setCommunityManualOpen] = useState(false);
+  const [seasonalThemeOverride, setSeasonalThemeOverride] = useState<SeasonalTheme | null>(null);
+  const activeSeasonalTheme: SeasonalTheme =
+    seasonalThemeOverride ?? normalizeSeasonalTheme(manifest?.seasonalTheme);
 
   const courseConfig = useMemo(() => getCourseConfig(activeCourse), [activeCourse]);
   const commentCounts = useCommentCounts(activeCourse);
@@ -2717,6 +2722,11 @@ function AppShell() {
               courses={COURSE_LIST}
               getQuestionById={getQuestionById}
               onPatchesChanged={handlePatchesChanged}
+              seasonalTheme={activeSeasonalTheme}
+              onSeasonalThemeChanged={(next) => {
+                setSeasonalThemeOverride(next);
+                setManifest((prev) => (prev ? { ...prev, seasonalTheme: next } : prev));
+              }}
             />
           </Suspense>
         )}
@@ -2752,6 +2762,16 @@ function AppShell() {
         />
 
         <ConfettiBurst trigger={confettiTrigger} />
+
+        {activeSeasonalTheme !== 'none' && (
+          <Suspense fallback={null}>
+            <SeasonalThemeLayerLazy
+              key={activeSeasonalTheme}
+              theme={activeSeasonalTheme}
+              paused={mockExamRunning}
+            />
+          </Suspense>
+        )}
 
         <AnimatePresence>
           {toast && (

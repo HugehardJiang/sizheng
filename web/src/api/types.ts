@@ -1,3 +1,4 @@
+import type { SeasonalTheme } from '../features/seasonal/types';
 import type { CoursePrefs, MockExamRecord, SectionNote } from '../types';
 
 export type UserRole = 'user' | 'admin';
@@ -406,6 +407,7 @@ export interface AdminSiteSettingsDTO {
   auditMode: AdminAuditMode;
   legacyMayuanUrl: string;
   legacyXigaiUrl: string;
+  seasonalTheme?: SeasonalTheme;
 }
 
 export interface AdminSiteSettingsResponse {
@@ -414,6 +416,7 @@ export interface AdminSiteSettingsResponse {
   auditMode?: AdminAuditMode;
   legacyMayuanUrl?: string;
   legacyXigaiUrl?: string;
+  seasonalTheme?: SeasonalTheme;
 }
 
 export interface AdminUserVaultUnlockDTO {

@@ -10,6 +10,7 @@ import {
 import type { CourseConfig } from '../../courses';
 import type { CourseId, Question } from '../../types';
 import { useAuth } from '../auth/AuthContext';
+import type { SeasonalTheme } from '../seasonal';
 import { AdminCommentsTab } from './AdminCommentsTab';
 import { AdminErrataTab } from './AdminErrataTab';
 import { AdminOverviewTab } from './AdminOverviewTab';
@@ -22,6 +23,8 @@ export interface AdminWorkbenchProps {
   courses?: readonly CourseConfig[];
   getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
   onPatchesChanged?: (courseId: CourseId) => void | Promise<void>;
+  seasonalTheme?: SeasonalTheme;
+  onSeasonalThemeChanged?: (theme: SeasonalTheme) => void;
 }
 
 type AdminTabId = 'overview' | 'errata' | 'comments' | 'vault' | 'users';
@@ -39,12 +42,15 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
   onClose,
   getQuestionById,
   onPatchesChanged,
+  seasonalTheme,
+  onSeasonalThemeChanged,
 }) => {
   const { user, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminTabId>('overview');
   const [commentInitialFilter, setCommentInitialFilter] = useState<'pending' | 'reported' | undefined>(
     undefined,
   );
+  const [errataFocusKey, setErrataFocusKey] = useState<string | null>(null);
 
   const handleJumpToTab = (tab: 'errata' | 'comments' | 'vault' | 'users', subFilter?: string) => {
     if (tab === 'comments' && (subFilter === 'reported' || subFilter === 'pending')) {
@@ -101,6 +107,8 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
                 <AdminErrataTab
                   getQuestionById={getQuestionById}
                   onPatchesChanged={onPatchesChanged}
+                  focusKey={errataFocusKey}
+                  onFocusConsumed={() => setErrataFocusKey(null)}
                 />
               )}
               {activeTab === 'comments' && (
@@ -108,10 +116,19 @@ export const AdminWorkbench: React.FC<AdminWorkbenchProps> = ({
                   key={commentInitialFilter ?? 'default'}
                   initialStatusFilter={commentInitialFilter}
                   getQuestionById={getQuestionById}
+                  onJumpToErrata={(cid, qid) => {
+                    setErrataFocusKey(`${cid}::${qid}`);
+                    setActiveTab('errata');
+                  }}
                 />
               )}
               {activeTab === 'vault' && <AdminVaultTab />}
-              {activeTab === 'users' && <AdminUsersTab />}
+              {activeTab === 'users' && (
+                <AdminUsersTab
+                  currentSeasonalTheme={seasonalTheme}
+                  onSeasonalThemeChanged={onSeasonalThemeChanged}
+                />
+              )}
             </div>
           </>
         )}

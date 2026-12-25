@@ -1,4 +1,5 @@
 import { toCanonicalId } from '../courses/registry';
+import { normalizeSeasonalTheme } from '../features/seasonal/types';
 import type {
   BankMeta,
   ChapterMeta,
@@ -130,6 +131,9 @@ export function normalizeManifestPayload(raw: unknown): SiteManifest | null {
     version: typeof obj.version === 'number' ? obj.version : 1,
     generatedAt: typeof obj.generatedAt === 'string' ? obj.generatedAt : new Date().toISOString(),
     ...(typeof obj.needsSetup === 'boolean' ? { needsSetup: obj.needsSetup } : {}),
+    ...(obj.seasonalTheme !== undefined
+      ? { seasonalTheme: normalizeSeasonalTheme(obj.seasonalTheme) }
+      : {}),
     courses: coursesObj,
   };
 }

@@ -399,3 +399,90 @@ func TestAdminUserDetailAndVaultFilter(t *testing.T) {
 		t.Fatalf("unexpected sessions: %+v", d.Activity)
 	}
 }
+
+func TestAdminSeasonalThemeSettings(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "admin_settings.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ipEx := httpx.DefaultIPExtractor()
+	authSvc := auth.NewService(st, ipEx)
+	commSvc := community.NewService(st, community.NewDefaultFilter())
+	errSvc, err := errata.NewService(ctx, st, []string{"mayuan", "xigai"})
+	if err != nil {
+		t.Fatalf("new errata: %v", err)
+	}
+	vaultSvc, err := vault.NewService(ctx, st, "test-secret")
+	if err != nil {
+		t.Fatalf("new vault: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	authSvc.RegisterRoutes(mux)
+	NewHandler(st, authSvc, commSvc, errSvc, vaultSvc).RegisterRoutes(mux)
+
+	if _, err := authSvc.CreateUserCLI(ctx, "boss", "AdminPass123", "Boss", "", "admin"); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	_, admTok, err := authSvc.Login(ctx, "boss", "AdminPass123", "DesktopChrome", "127.0.0.0/24")
+	if err != nil {
+		t.Fatalf("admin login: %v", err)
+	}
+	admCookie := &http.Cookie{Name: auth.SessionCookieName, Value: admTok}
+
+	// Default seasonalTheme must be "none".
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/settings", nil)
+	getReq.AddCookie(admCookie)
+	getRec := httptest.NewRecorder()
+	mux.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET settings status %d: %s", getRec.Code, getRec.Body.String())
+	}
+	var getResp struct {
+		Settings struct {
+			SeasonalTheme string `json:"seasonalTheme"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &getResp); err != nil {
+		t.Fatalf("unmarshal GET settings: %v", err)
+	}
+	if getResp.Settings.SeasonalTheme != "none" {
+		t.Fatalf("expected default seasonalTheme=none, got %q", getResp.Settings.SeasonalTheme)
+	}
+
+	// Valid theme transitions: christmas -> newyear2027 -> none
+	for _, theme := range []string{"christmas", "newyear2027", "none"} {
+		patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/settings", bytes.NewBufferString(`{"seasonalTheme":"`+theme+`"}`))
+		patchReq.Header.Set("Content-Type", "application/json")
+		patchReq.AddCookie(admCookie)
+		patchRec := httptest.NewRecorder()
+		mux.ServeHTTP(patchRec, patchReq)
+		if patchRec.Code != http.StatusOK {
+			t.Fatalf("PATCH seasonalTheme=%s status %d: %s", theme, patchRec.Code, patchRec.Body.String())
+		}
+		var patchResp struct {
+			Settings struct {
+				SeasonalTheme string `json:"seasonalTheme"`
+			} `json:"settings"`
+		}
+		if err := json.Unmarshal(patchRec.Body.Bytes(), &patchResp); err != nil {
+			t.Fatalf("unmarshal PATCH settings: %v", err)
+		}
+		if patchResp.Settings.SeasonalTheme != theme {
+			t.Fatalf("expected seasonalTheme=%q, got %q", theme, patchResp.Settings.SeasonalTheme)
+		}
+	}
+
+	// Invalid theme must be rejected with 400.
+	badReq := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/settings", bytes.NewBufferString(`{"seasonalTheme":"invalid"}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	badReq.AddCookie(admCookie)
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid seasonalTheme, got %d: %s", badRec.Code, badRec.Body.String())
+	}
+}

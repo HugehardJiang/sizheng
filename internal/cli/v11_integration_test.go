@@ -255,3 +255,62 @@ func jsonNum(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestManifestSeasonalThemeAndETag(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "manifest_seasonal.db")
+	app, err := NewAppServer(ctx, ServerConfig{
+		Host:   "127.0.0.1",
+		Port:   0,
+		DBPath: dbPath,
+	})
+	if err != nil {
+		t.Fatalf("NewAppServer: %v", err)
+	}
+	defer func() { _ = app.Close(context.Background()) }()
+
+	// Seed a minimal baseManifest so ETag hashing path executes.
+	app.baseManifest = map[string]any{
+		"version":     1,
+		"generatedAt": "2026-12-25T00:00:00Z",
+		"courses":     []any{},
+	}
+
+	fetch := func() (string, string) {
+		rec := httptest.NewRecorder()
+		app.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/manifest", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("manifest status %d: %s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			SeasonalTheme string `json:"seasonalTheme"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("unmarshal manifest: %v", err)
+		}
+		return body.SeasonalTheme, rec.Header().Get("ETag")
+	}
+
+	theme0, etag0 := fetch()
+	if theme0 != "none" || etag0 == "" {
+		t.Fatalf("expected default theme=none with ETag, got %q %q", theme0, etag0)
+	}
+
+	rt := app.activeRuntime.Load()
+	if err := rt.Store.SetSetting(ctx, "seasonal_theme", "newyear2027"); err != nil {
+		t.Fatalf("set seasonal_theme: %v", err)
+	}
+	theme1, etag1 := fetch()
+	if theme1 != "newyear2027" || etag1 == "" || etag1 == etag0 {
+		t.Fatalf("expected updated theme=newyear2027 and changed ETag, got %q %q (prev %q)", theme1, etag1, etag0)
+	}
+
+	// Invalid persisted value safely falls back to "none".
+	if err := rt.Store.SetSetting(ctx, "seasonal_theme", "unexpected_val"); err != nil {
+		t.Fatalf("set invalid seasonal_theme: %v", err)
+	}
+	theme2, etag2 := fetch()
+	if theme2 != "none" || etag2 != etag0 {
+		t.Fatalf("expected fallback theme=none with original ETag, got %q %q", theme2, etag2)
+	}
+}

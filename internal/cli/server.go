@@ -684,22 +684,33 @@ func (a *AppServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 func (a *AppServer) handleManifest(w http.ResponseWriter, r *http.Request) {
 	needsSetup := a.Setup.IsOpen()
 	rt := a.activeRuntime.Load()
+	seasonalTheme := "none"
+	if rt != nil && rt.Store != nil {
+		if raw, err := rt.Store.GetSetting(r.Context(), "seasonal_theme", "none"); err == nil {
+			v := strings.TrimSpace(strings.ToLower(raw))
+			if v == "christmas" || v == "newyear2027" {
+				seasonalTheme = v
+			}
+		}
+	}
 
 	if a.baseManifest == nil {
 		httpx.WriteOK(w, map[string]any{
-			"version":     1,
-			"generatedAt": a.startedAt.UTC().Format(time.RFC3339),
-			"needsSetup":  needsSetup,
-			"courses":     []any{},
+			"version":       1,
+			"generatedAt":   a.startedAt.UTC().Format(time.RFC3339),
+			"needsSetup":    needsSetup,
+			"seasonalTheme": seasonalTheme,
+			"courses":       []any{},
 		})
 		return
 	}
 
-	out := make(map[string]any, len(a.baseManifest)+1)
+	out := make(map[string]any, len(a.baseManifest)+2)
 	for k, v := range a.baseManifest {
 		out[k] = v
 	}
 	out["needsSetup"] = needsSetup
+	out["seasonalTheme"] = seasonalTheme
 	if rawCourses, ok := a.baseManifest["courses"].([]any); ok {
 		courses := make([]any, 0, len(rawCourses))
 		for _, item := range rawCourses {

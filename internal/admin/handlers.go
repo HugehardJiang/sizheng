@@ -458,17 +458,34 @@ func (h *Handler) handleDeletePasscode(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteOK(w, map[string]any{"ok": true})
 }
 
+func normalizeSeasonalTheme(raw string) (string, bool) {
+	v := strings.TrimSpace(strings.ToLower(raw))
+	if v == "" || v == "none" {
+		return "none", true
+	}
+	if v == "christmas" || v == "newyear2027" {
+		return v, true
+	}
+	return "", false
+}
+
 func (h *Handler) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	auditMode, _ := h.store.GetSetting(ctx, "audit_mode", "auto_trust")
 	mayuanURL, _ := h.store.GetSetting(ctx, "legacy_mayuan_origin", "")
 	xigaiURL, _ := h.store.GetSetting(ctx, "legacy_xigai_origin", "")
+	rawTheme, _ := h.store.GetSetting(ctx, "seasonal_theme", "none")
+	seasonalTheme, ok := normalizeSeasonalTheme(rawTheme)
+	if !ok {
+		seasonalTheme = "none"
+	}
 	httpx.WriteOK(w, map[string]any{
 		"ok": true,
 		"settings": map[string]any{
 			"auditMode":       auditMode,
 			"legacyMayuanUrl": mayuanURL,
 			"legacyXigaiUrl":  xigaiURL,
+			"seasonalTheme":   seasonalTheme,
 		},
 	})
 }
@@ -478,6 +495,7 @@ func (h *Handler) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		AuditMode       *string `json:"auditMode"`
 		LegacyMayuanURL *string `json:"legacyMayuanUrl"`
 		LegacyXigaiURL  *string `json:"legacyXigaiUrl"`
+		SeasonalTheme   *string `json:"seasonalTheme"`
 	}
 	if err := httpx.DecodeJSON(w, r, &req, 8192); err != nil {
 		httpx.WriteDecodeError(w, err)
@@ -514,6 +532,17 @@ func (h *Handler) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := h.store.SetSetting(ctx, "legacy_xigai_origin", norm); err != nil {
 			httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "保存习概旧站地址失败")
+			return
+		}
+	}
+	if req.SeasonalTheme != nil {
+		norm, ok := normalizeSeasonalTheme(*req.SeasonalTheme)
+		if !ok {
+			httpx.WriteError(w, http.StatusBadRequest, "validation_error", "seasonalTheme 仅支持 none、christmas 或 newyear2027")
+			return
+		}
+		if err := h.store.SetSetting(ctx, "seasonal_theme", norm); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "保存节日主题配置失败")
 			return
 		}
 	}

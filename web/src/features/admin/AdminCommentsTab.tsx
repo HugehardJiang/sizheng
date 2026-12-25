@@ -1,9 +1,12 @@
 import {
+  ArrowRight,
   BookOpen,
   Check,
   CheckCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Flag,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -17,14 +20,17 @@ import {
   ApiError,
   batchModerateAdminComments,
   type CommentDTO,
+  type ErrataCategory,
   fetchAdminComments,
   moderateAdminComment,
+  submitErrataReport,
   updateAdminSettings,
 } from '../../api';
 import { Badge, Button, EmptyState, InlineAlert, SwitchPill } from '../../components/bui';
 import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 import type { CourseId, Question } from '../../types';
+import { ERRATA_CATEGORIES } from '../errata/constants';
 
 const TAG_LABELS: Record<string, string> = {
   mnemonic: '记忆口诀',
@@ -66,11 +72,13 @@ const QUESTION_TYPE_LABELS: Record<Question['type'], string> = {
 export interface AdminCommentsTabProps {
   initialStatusFilter?: 'pending' | 'reported' | 'approved' | 'rejected' | 'all';
   getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
+  onJumpToErrata?: (courseId: string, questionId: string) => void;
 }
 
 export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
   initialStatusFilter = 'pending',
   getQuestionById,
+  onJumpToErrata,
 }) => {
   const [statusFilter, setStatusFilter] = useState<
     'pending' | 'reported' | 'approved' | 'rejected' | 'all'
@@ -91,9 +99,80 @@ export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Record<number, boolean>>({});
+  const [errataFormCommentId, setErrataFormCommentId] = useState<number | null>(null);
+  const [errataCategory, setErrataCategory] = useState<ErrataCategory>('wrong_answer');
+  const [errataSuggestedKeys, setErrataSuggestedKeys] = useState<string[]>([]);
+  const [errataSuggestedText, setErrataSuggestedText] = useState('');
+  const [errataDetail, setErrataDetail] = useState('');
+  const [errataSubmitting, setErrataSubmitting] = useState(false);
+  const [errataFormError, setErrataFormError] = useState<string | null>(null);
+  const [submittedErrataByComment, setSubmittedErrataByComment] = useState<
+    Record<number, { reportId: number; courseId: string; questionId: string }>
+  >({});
 
   const toggleQuestionPreview = (commentId: number) => {
     setExpandedQuestionIds((prev) => ({ ...prev, [commentId]: !prev[commentId] }));
+  };
+
+  const openErrataFormForComment = (c: CommentDTO) => {
+    if (errataFormCommentId === c.id) {
+      setErrataFormCommentId(null);
+      setErrataFormError(null);
+      return;
+    }
+    setErrataCategory('wrong_answer');
+    setErrataSuggestedKeys([]);
+    setErrataSuggestedText('');
+    setErrataDetail(`[评论转报错 @${c.username}] ${c.content.trim().slice(0, 360)}`);
+    setErrataFormError(null);
+    setErrataFormCommentId(c.id);
+  };
+
+  const toggleErrataSuggestedKey = (key: string, questionType?: Question['type']) => {
+    if (questionType === 'multiple') {
+      setErrataSuggestedKeys((prev) =>
+        (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]).sort(),
+      );
+    } else {
+      setErrataSuggestedKeys([key]);
+    }
+  };
+
+  const handleSubmitCommentErrata = async (c: CommentDTO, linkedQuestion?: Question) => {
+    const trimmedDetail = errataDetail.trim();
+    if (trimmedDetail.length < 4) {
+      setErrataFormError('纠错说明至少需要 4 个字符');
+      return;
+    }
+    const suggestedAnswer =
+      errataCategory === 'wrong_answer'
+        ? linkedQuestion && linkedQuestion.options.length > 0
+          ? errataSuggestedKeys.join('') || undefined
+          : errataSuggestedText.trim().toUpperCase() || undefined
+        : undefined;
+
+    setErrataSubmitting(true);
+    setErrataFormError(null);
+    setError(null);
+    try {
+      const res = await submitErrataReport({
+        courseId: c.courseId,
+        questionId: c.questionId,
+        category: errataCategory,
+        suggestedAnswer,
+        detail: trimmedDetail,
+      });
+      setSubmittedErrataByComment((prev) => ({
+        ...prev,
+        [c.id]: { reportId: res.report.id, courseId: c.courseId, questionId: c.questionId },
+      }));
+      setErrataFormCommentId(null);
+      setNotice(`已为题目 ${c.questionId} 创建纠错工单 #${res.report.id}。`);
+    } catch (err) {
+      setErrataFormError(err instanceof ApiError ? err.message : '提交纠错工单失败，请重试');
+    } finally {
+      setErrataSubmitting(false);
+    }
   };
 
   const triggerReload = useCallback(() => {
@@ -454,7 +533,7 @@ export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
                 </div>
 
                 {isQuestionExpanded && (
-                  <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 text-xs dark:border-zinc-800/80 dark:bg-zinc-900/50">
+                  <div className="space-y-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 text-xs dark:border-zinc-800/80 dark:bg-zinc-900/50">
                     {linkedQuestion ? (
                       <div className="space-y-2">
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -544,6 +623,194 @@ export const AdminCommentsTab: React.FC<AdminCommentsTabProps> = ({
                       <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                         暂未在本地题库中找到题目 <span className="bui-mono">{c.questionId}</span>（可能该科目题库仍在后台加载中，或该题已被下架/移除）。
                       </p>
+                    )}
+
+                    {/* Admin Comment -> Errata action bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800">
+                      {submittedErrataByComment[c.id] ? (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                            <span>
+                              已转纠错工单 #{submittedErrataByComment[c.id].reportId}
+                            </span>
+                          </span>
+                          {onJumpToErrata && (
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={() => onJumpToErrata(c.courseId, c.questionId)}
+                              className="gap-1"
+                            >
+                              <span>前往纠错工作台处理</span>
+                              <ArrowRight aria-hidden="true" className="size-3" />
+                            </Button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            发现同学吐槽的是真错题但忘了报错？可直接建单跟进：
+                          </span>
+                          <Button
+                            variant={errataFormCommentId === c.id ? 'secondary' : 'outline'}
+                            size="xs"
+                            onClick={() => openErrataFormForComment(c)}
+                            className="gap-1"
+                          >
+                            <Flag aria-hidden="true" className="size-3" />
+                            <span>{errataFormCommentId === c.id ? '收起报错表单' : '发起错题报错'}</span>
+                          </Button>
+                        </>
+                      )}
+                    </div>
+
+                    {errataFormCommentId === c.id && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSubmitCommentErrata(c, linkedQuestion);
+                        }}
+                        className="space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950"
+                      >
+                        <div className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-100">
+                          从评论直接发起纠错工单（管理员免答题校验）
+                        </div>
+
+                        {errataFormError && (
+                          <InlineAlert
+                            tone="danger"
+                            description={errataFormError}
+                            onDismiss={() => setErrataFormError(null)}
+                            className="p-2 text-[11px]"
+                          />
+                        )}
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {ERRATA_CATEGORIES.map((item) => {
+                            const active = errataCategory === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setErrataCategory(item.id)}
+                                className={cn(
+                                  'inline-flex h-7 cursor-pointer items-center rounded-lg border px-2.5 text-[11px] font-medium transition-colors',
+                                  active
+                                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                                    : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700',
+                                  FOCUS_RING,
+                                )}
+                              >
+                                {item.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {errataCategory === 'wrong_answer' && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                              建议正确答案（选填）
+                            </div>
+                            {linkedQuestion && linkedQuestion.options.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {linkedQuestion.options.map((opt) => {
+                                  const selected = errataSuggestedKeys.includes(opt.key);
+                                  const displayKey =
+                                    linkedQuestion.type === 'judge'
+                                      ? opt.key === 'T'
+                                        ? '对 (T)'
+                                        : opt.key === 'F'
+                                          ? '错 (F)'
+                                          : opt.key
+                                      : opt.key;
+                                  return (
+                                    <button
+                                      key={opt.key}
+                                      type="button"
+                                      aria-pressed={selected}
+                                      onClick={() =>
+                                        toggleErrataSuggestedKey(opt.key, linkedQuestion.type)
+                                      }
+                                      className={cn(
+                                        'inline-flex h-7 min-w-9 cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors',
+                                        selected
+                                          ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950'
+                                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-700',
+                                        FOCUS_RING,
+                                      )}
+                                    >
+                                      <span className="bui-mono">{displayKey}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <input
+                                type="text"
+                                maxLength={32}
+                                value={errataSuggestedText}
+                                onChange={(e) => setErrataSuggestedText(e.target.value)}
+                                placeholder="例如 B / ACD / T"
+                                className={cn(
+                                  'h-7 w-full max-w-[180px] rounded-lg border border-zinc-200 bg-white px-2 text-[11px] bui-mono text-zinc-950 placeholder:text-zinc-400 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50',
+                                  FOCUS_RING,
+                                )}
+                              />
+                            )}
+                          </div>
+                        )}
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`admin-comment-errata-detail-${c.id}`}
+                            className="block text-[11px] text-zinc-500 dark:text-zinc-400"
+                          >
+                            纠错说明（已预填该评论原文，可继续编辑）
+                          </label>
+                          <textarea
+                            id={`admin-comment-errata-detail-${c.id}`}
+                            rows={2}
+                            minLength={4}
+                            maxLength={800}
+                            value={errataDetail}
+                            onChange={(e) => setErrataDetail(e.target.value)}
+                            className={cn(
+                              'w-full resize-none rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-zinc-950 placeholder:text-zinc-400 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50',
+                              FOCUS_RING,
+                            )}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            type="button"
+                            disabled={errataSubmitting}
+                            onClick={() => {
+                              setErrataFormCommentId(null);
+                              setErrataFormError(null);
+                            }}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            type="submit"
+                            size="xs"
+                            disabled={errataSubmitting || errataDetail.trim().length < 4}
+                            className="gap-1"
+                          >
+                            {errataSubmitting ? (
+                              <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+                            ) : (
+                              <Flag aria-hidden="true" className="size-3" />
+                            )}
+                            <span>提交纠错工单</span>
+                          </Button>
+                        </div>
+                      </form>
                     )}
                   </div>
                 )}

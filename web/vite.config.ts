@@ -22,7 +22,7 @@ function injectSwVersionPlugin(version: string, outDirName: string): Plugin {
         const assetUrls = readdirSync(assetsDir)
           .filter((name) => {
             const lower = name.toLowerCase();
-            return !lower.includes('admin') && !lower.includes('setup');
+            return !lower.includes('admin') && !lower.includes('setup') && !lower.includes('seasonal');
           })
           .sort()
           .map((name) => `./assets/${name}`);

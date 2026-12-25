@@ -27,6 +27,11 @@ import {
 import { Badge, Button, EmptyState, InlineAlert } from '../../components/bui';
 import { FOCUS_RING } from '../../lib/motion';
 import { cn } from '../../lib/utils';
+import {
+  SEASONAL_THEME_OPTIONS,
+  normalizeSeasonalTheme,
+  type SeasonalTheme,
+} from '../seasonal';
 import { AdminUserDetailView } from './AdminUserDetailView';
 
 const PAGE_SIZE = 30;
@@ -57,7 +62,15 @@ function formatRelative(ms?: number): string {
   return `活跃于 ${new Date(ms).toLocaleDateString('zh-CN')}`;
 }
 
-export const AdminUsersTab: React.FC = () => {
+export interface AdminUsersTabProps {
+  currentSeasonalTheme?: SeasonalTheme;
+  onSeasonalThemeChanged?: (theme: SeasonalTheme) => void;
+}
+
+export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
+  currentSeasonalTheme,
+  onSeasonalThemeChanged,
+}) => {
   const [searchInput, setSearchInput] = useState('');
   const [queryText, setQueryText] = useState('');
   const [filter, setFilter] = useState<UserFilter>('all');
@@ -74,9 +87,13 @@ export const AdminUsersTab: React.FC = () => {
   const [resetTargetId, setResetTargetId] = useState<number | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
 
-  // Legacy upstream URL settings
+  // Legacy upstream URL & seasonal theme settings
   const [legacyMayuanUrl, setLegacyMayuanUrl] = useState('');
   const [legacyXigaiUrl, setLegacyXigaiUrl] = useState('');
+  const [seasonalTheme, setSeasonalTheme] = useState<SeasonalTheme>(
+    currentSeasonalTheme ?? 'none',
+  );
+  const [savingTheme, setSavingTheme] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
@@ -125,6 +142,7 @@ export const AdminUsersTab: React.FC = () => {
         if (!controller.signal.aborted) {
           setLegacyMayuanUrl(s.legacyMayuanUrl || '');
           setLegacyXigaiUrl(s.legacyXigaiUrl || '');
+          setSeasonalTheme(normalizeSeasonalTheme(s.seasonalTheme));
         }
       })
       .catch(() => undefined);
@@ -180,6 +198,25 @@ export const AdminUsersTab: React.FC = () => {
       setError(err instanceof ApiError ? err.message : '重置密码失败');
     } finally {
       setBusyUserId(null);
+    }
+  };
+
+  const handleSelectSeasonalTheme = async (next: SeasonalTheme) => {
+    if (savingTheme || next === seasonalTheme) return;
+    setSavingTheme(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await updateAdminSettings({ seasonalTheme: next });
+      setSeasonalTheme(next);
+      onSeasonalThemeChanged?.(next);
+      const label =
+        SEASONAL_THEME_OPTIONS.find((opt) => opt.id === next)?.title ?? next;
+      setNotice(`已将全站节日主题切换为「${label}」，刷新页面或新访客访问时自动同步。`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '保存节日主题失败');
+    } finally {
+      setSavingTheme(false);
     }
   };
 
@@ -552,6 +589,77 @@ export const AdminUsersTab: React.FC = () => {
             </div>
           </div>
         )}
+      </div>
+
+      {/* Isolated Seasonal Theme Switcher */}
+      <div className="space-y-3 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <Sparkles aria-hidden="true" className="size-3.5 text-amber-500" />
+            <span>节日限定主题装扮（全站即时切换 · 零侵入可一键关闭）</span>
+          </div>
+          <Badge variant={seasonalTheme === 'none' ? 'subtle' : 'success'} size="sm">
+            {seasonalTheme === 'none'
+              ? '当前已关闭'
+              : seasonalTheme === 'christmas'
+                ? '圣诞限定生效中'
+                : '2027 元旦限定生效中'}
+          </Badge>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {SEASONAL_THEME_OPTIONS.map((opt) => {
+            const active = seasonalTheme === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={savingTheme}
+                aria-pressed={active}
+                onClick={() => void handleSelectSeasonalTheme(opt.id)}
+                className={cn(
+                  'flex cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left transition-all',
+                  active
+                    ? 'border-zinc-900 bg-white shadow-sm ring-1 ring-zinc-900/10 dark:border-zinc-100 dark:bg-zinc-950 dark:ring-zinc-100/20'
+                    : 'border-zinc-200/80 bg-white/70 hover:border-zinc-300 hover:bg-white dark:border-zinc-800 dark:bg-zinc-950/60 dark:hover:border-zinc-700',
+                  savingTheme && 'opacity-70',
+                  FOCUS_RING,
+                )}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="flex items-center gap-1" aria-hidden="true">
+                    {opt.previewColors.map((hex, i) => (
+                      <span
+                        key={`${opt.id}-${i}`}
+                        className="size-2.5 rounded-full border border-black/10 dark:border-white/15"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                    {active && (
+                      <CheckCircle2
+                        aria-hidden="true"
+                        className="size-3.5 text-emerald-600 dark:text-emerald-400"
+                      />
+                    )}
+                    <span>{opt.badge}</span>
+                  </span>
+                </div>
+                <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  {opt.title}
+                </div>
+                <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {opt.subtitle}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+          关闭后零额外资源加载；同学也可在右下角个人临时隐藏，模考期间自动暂停。
+        </p>
       </div>
 
       {/* Legacy Upstream Migration URL Configuration */}

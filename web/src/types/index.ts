@@ -1,3 +1,4 @@
+import type { SeasonalTheme } from '../features/seasonal/types';
 import type { VaultBankId } from './vault';
 
 export type KnownCourseId = 'mayuan' | 'xigai';
@@ -152,6 +153,7 @@ export interface SiteManifest {
   version: number;
   generatedAt: string;
   needsSetup?: boolean;
+  seasonalTheme?: SeasonalTheme;
   courses: Record<string, ManifestCourseEntry>;
 }
 

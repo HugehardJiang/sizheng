@@ -12,7 +12,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AdminPatchItemDTO,
   type AdminReportGroupDTO,
@@ -48,6 +48,8 @@ import {
 export interface AdminErrataTabProps {
   getQuestionById?: (courseId: CourseId, questionId: string) => Question | undefined;
   onPatchesChanged?: (courseId: CourseId) => void | Promise<void>;
+  focusKey?: string | null;
+  onFocusConsumed?: () => void;
 }
 
 const INPUT_CLASS = cn(
@@ -111,6 +113,8 @@ function parseAnswerKeys(raw: string, questionType?: Question['type']): string[]
 export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
   getQuestionById,
   onPatchesChanged,
+  focusKey,
+  onFocusConsumed,
 }) => {
   const [subView, setSubView] = useState<'reports' | 'patches'>('reports');
   const [courseFilter, setCourseFilter] = useState<string>('');
@@ -124,6 +128,14 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const focusKeyRef = useRef(focusKey);
+  const getQuestionByIdRef = useRef(getQuestionById);
+  const onFocusConsumedRef = useRef(onFocusConsumed);
+  useEffect(() => {
+    focusKeyRef.current = focusKey;
+    getQuestionByIdRef.current = getQuestionById;
+    onFocusConsumedRef.current = onFocusConsumed;
+  }, [focusKey, getQuestionById, onFocusConsumed]);
   const [drafts, setDrafts] = useState<Record<string, PatchDraft>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
@@ -283,6 +295,27 @@ export const AdminErrataTab: React.FC<AdminErrataTabProps> = ({
               (a, b) => b.openCount - a.openCount || b.latestAt - a.latestAt,
             );
             setGroups(sorted);
+            const pendingFocus = focusKeyRef.current;
+            if (pendingFocus) {
+              const match = sorted.find(
+                (g) => `${g.courseId}::${g.questionId}` === pendingFocus,
+              );
+              if (match) {
+                setExpandedKey(pendingFocus);
+                setDrafts((prev) =>
+                  prev[pendingFocus]
+                    ? prev
+                    : {
+                        ...prev,
+                        [pendingFocus]: buildInitialDraft(
+                          match,
+                          getQuestionByIdRef.current?.(match.courseId, match.questionId),
+                        ),
+                      },
+                );
+              }
+              onFocusConsumedRef.current?.();
+            }
             setError(null);
           }
         })

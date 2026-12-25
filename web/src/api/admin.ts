@@ -1,3 +1,4 @@
+import type { SeasonalTheme } from '../features/seasonal/types';
 import { ApiError, apiFetch } from './client';
 import type {
   AdminAuditMode,
@@ -265,6 +266,7 @@ export async function fetchAdminSettings(signal?: AbortSignal): Promise<AdminSit
     auditMode: res.auditMode ?? 'auto_trust',
     legacyMayuanUrl: res.legacyMayuanUrl ?? '',
     legacyXigaiUrl: res.legacyXigaiUrl ?? '',
+    seasonalTheme: res.seasonalTheme ?? 'none',
   };
 }
 
@@ -272,6 +274,7 @@ export interface UpdateAdminSettingsRequest {
   auditMode?: AdminAuditMode;
   legacyMayuanUrl?: string;
   legacyXigaiUrl?: string;
+  seasonalTheme?: SeasonalTheme;
 }
 
 export function updateAdminSettings(
