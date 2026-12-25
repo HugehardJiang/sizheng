@@ -18,6 +18,21 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.11.1',
+    date: '2026-12-26',
+    title: '马原与习概题库集中勘误及粘连错题修复',
+    highlights: [
+      {
+        tag: '题库',
+        text: '将近期已核实的 24 处马原与习概题目勘误（含答案更正、选项错字与权威解析补充）全量合入离线基础题库，离线刷题也能直接获取最新标准版本。',
+      },
+      {
+        tag: '题库',
+        text: '全面排查并修复习概题库中 8 道原题解析粘连导致的重复选项与串题答案错误（含导论「十四个坚持」基本方略、第一章、第八章、第九章、第十六章与第十七章相关题目）。',
+      },
+    ],
+  },
+  {
     version: '1.11.0',
     date: '2026-12-25',
     title: '限定节日氛围装扮与互动彩蛋',

@@ -1,38 +1,38 @@
 {
-  "version": 1,
-  "generatedAt": "2026-12-21T07:00:38Z",
   "courses": [
     {
+      "bundleBytes": 1975134,
+      "bundleHash": "8f4486e2345c",
+      "bundleUrl": "/data/courses/mayuan/bundle.8f4486e2345c.json",
+      "curatedCount": 296,
       "id": "mayuan",
       "name": "马克思主义基本原理",
+      "patchesVersion": 0,
+      "questionCount": 1880,
       "shortName": "马原",
-      "bundleHash": "5e9414dbb9f2",
-      "bundleUrl": "/data/courses/mayuan/bundle.5e9414dbb9f2.json",
-      "bundleBytes": 1963688,
-      "vaultHash": "3f21a785b74c",
-      "vaultUrl": "/data/courses/mayuan/vault.3f21a785b74c.enc.json",
+      "totalQuestions": 1880,
       "vaultBytes": 110688,
-      "questionCount": 1826,
-      "totalQuestions": 1826,
-      "curatedCount": 296,
+      "vaultHash": "3f21a785b74c",
       "vaultQuestionCount": 120,
-      "patchesVersion": 0
+      "vaultUrl": "/data/courses/mayuan/vault.3f21a785b74c.enc.json"
     },
     {
+      "bundleBytes": 5084467,
+      "bundleHash": "7bb091531ce5",
+      "bundleUrl": "/data/courses/xigai/bundle.7bb091531ce5.json",
+      "curatedCount": 560,
       "id": "xigai",
       "name": "习近平新时代中国特色社会主义思想概论",
-      "shortName": "习概",
-      "bundleHash": "b292a39486a7",
-      "bundleUrl": "/data/courses/xigai/bundle.b292a39486a7.json",
-      "bundleBytes": 5085257,
-      "vaultHash": "dacd9e258f51",
-      "vaultUrl": "/data/courses/xigai/vault.dacd9e258f51.enc.json",
-      "vaultBytes": 106568,
+      "patchesVersion": 0,
       "questionCount": 4727,
+      "shortName": "习概",
       "totalQuestions": 4727,
-      "curatedCount": 560,
+      "vaultBytes": 106568,
+      "vaultHash": "dacd9e258f51",
       "vaultQuestionCount": 250,
-      "patchesVersion": 0
+      "vaultUrl": "/data/courses/xigai/vault.dacd9e258f51.enc.json"
     }
-  ]
+  ],
+  "generatedAt": "2026-12-25T16:00:29Z",
+  "version": 1
 }
