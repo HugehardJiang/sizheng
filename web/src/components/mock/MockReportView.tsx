@@ -24,6 +24,8 @@ type ReviewFilter = 'all' | 'wrong' | 'unanswered' | 'multiple' | 'flagged';
 interface MockReportViewProps {
   report: MockExamRecord;
   reportQuestions: Question[];
+  singlePoints?: number;
+  multiplePoints?: number;
   onBackToLobby: () => void;
   onRestartExam: () => void;
 }
@@ -31,6 +33,8 @@ interface MockReportViewProps {
 export const MockReportView: React.FC<MockReportViewProps> = ({
   report,
   reportQuestions,
+  singlePoints = 1.5,
+  multiplePoints = 2.5,
   onBackToLobby,
   onRestartExam,
 }) => {
@@ -77,14 +81,14 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
       key: 'single-ok',
       label: '单选正确',
       count: report.singleCorrect,
-      points: `${(report.singleCorrect * 1.5).toFixed(1)} 分`,
+      points: `${(report.singleCorrect * singlePoints).toFixed(1)} 分`,
       swatch: 'bg-emerald-600 dark:bg-emerald-400',
     },
     {
       key: 'multi-ok',
       label: '多选正确',
       count: report.multipleCorrect,
-      points: `${(report.multipleCorrect * 2.5).toFixed(1)} 分`,
+      points: `${(report.multipleCorrect * multiplePoints).toFixed(1)} 分`,
       swatch: 'bg-zinc-900 dark:bg-zinc-100',
     },
     {

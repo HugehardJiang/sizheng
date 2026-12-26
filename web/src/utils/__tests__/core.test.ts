@@ -228,6 +228,16 @@ describe('course default exam dates', () => {
     const ref = new Date(2026, 11, 20);
     expect(COURSES_BY_ID.mayuan.getDefaultExamDate(ref)).toBe('2027-01-06');
     expect(COURSES_BY_ID.xigai.getDefaultExamDate(ref)).toBe('2027-01-14');
+    expect(COURSES_BY_ID.mayuan.mockConfig.singleTarget).toBe(40);
+    expect(COURSES_BY_ID.mayuan.mockConfig.multipleTarget).toBe(10);
+    expect(
+      calculateExamScore(
+        COURSES_BY_ID.mayuan.mockConfig.singleTarget,
+        COURSES_BY_ID.mayuan.mockConfig.multipleTarget,
+        COURSES_BY_ID.mayuan.mockConfig.singlePoints,
+        COURSES_BY_ID.mayuan.mockConfig.multiplePoints,
+      ),
+    ).toBe(100);
   });
 });
 
@@ -240,6 +250,7 @@ describe('changelog helpers and user-facing purity', () => {
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
     expect(newVersions).toEqual([
+      '1.11.2',
       '1.11.1',
       '1.11.0',
       '1.10.2',
@@ -429,5 +440,63 @@ describe('mock exam chapter exclusion', () => {
     );
     expect(exam.questions).toHaveLength(12);
     expect(exam.questions.every((q) => q.sectionId === 'mayuan:ch1-s1')).toBe(true);
+  });
+
+  it('supports custom single/multiple counts including pure multiple-choice mock exams', () => {
+    const makeQ = (id: string, type: 'single' | 'multiple'): Question => ({
+      id,
+      bankId: 'mayuan:1jikao',
+      bankName: '1机考',
+      chapterId: 'mayuan:ch1',
+      chapterTitle: '第一章',
+      sectionId: 'mayuan:ch1-s1',
+      sectionTitle: '第一节',
+      type,
+      number: 1,
+      stem: `自定义题干 ${id}`,
+      options: [
+        { key: 'A', text: '甲' },
+        { key: 'B', text: '乙' },
+      ],
+      answer: type === 'single' ? ['A'] : ['A', 'B'],
+      answerStr: type === 'single' ? 'A' : 'AB',
+    });
+
+    const bank = {
+      chapters: [{ id: 'mayuan:ch1', index: 1, title: '第一章', subtitle: '', sections: [] }],
+      questions: [
+        ...Array.from({ length: 45 }, (_, i) => makeQ(`mayuan:cs-${i}`, 'single')),
+        ...Array.from({ length: 35 }, (_, i) => makeQ(`mayuan:cm-${i}`, 'multiple')),
+      ],
+    };
+
+    const standard40 = generateMockExam(bank, 'all_dedup', Math.random, undefined, {
+      singleTarget: 40,
+      multipleTarget: 10,
+    });
+    expect(standard40.questions).toHaveLength(50);
+    expect(standard40.questions.slice(0, 40).every((q) => q.type === 'single')).toBe(true);
+    expect(standard40.questions.slice(40).every((q) => q.type === 'multiple')).toBe(true);
+
+    const pureMulti = generateMockExam(bank, 'all_dedup', Math.random, undefined, {
+      singleTarget: 0,
+      multipleTarget: 30,
+    });
+    expect(pureMulti.questions).toHaveLength(30);
+    expect(pureMulti.questions.every((q) => q.type === 'multiple')).toBe(true);
+
+    const zeroSummary = inspectMockPriorityPool(bank, 'all_dedup', {}, {
+      singleTarget: 0,
+      multipleTarget: 0,
+    });
+    expect(zeroSummary.effectiveSingleTarget).toBe(0);
+    expect(zeroSummary.effectiveMultipleTarget).toBe(0);
+
+    expect(() =>
+      generateMockExam(bank, 'all_dedup', Math.random, undefined, {
+        singleTarget: 0,
+        multipleTarget: 0,
+      }),
+    ).toThrow();
   });
 });

@@ -297,8 +297,8 @@ export function inspectMockPriorityPool(
     }
   }
 
-  const effectiveSingleTarget = Math.min(singleTarget, totalSingle);
-  const effectiveMultipleTarget = Math.min(multipleTarget, totalMultiple);
+  const effectiveSingleTarget = Math.min(Math.max(0, singleTarget), totalSingle);
+  const effectiveMultipleTarget = Math.min(Math.max(0, multipleTarget), totalMultiple);
   const prioritySingle = unseenSingle + wrongSingle;
   const priorityMultiple = unseenMultiple + wrongMultiple;
   const singleShortfall = Math.max(0, effectiveSingleTarget - prioritySingle);
@@ -609,8 +609,11 @@ export function generateMockExam(
     throw new Error('当前考试范围内暂无可用题目，请至少保留一个包含题目的章节');
   }
 
-  const effectiveSingleTarget = Math.min(singleTarget, totalSingle);
-  const effectiveMultipleTarget = Math.min(multipleTarget, totalMulti);
+  const effectiveSingleTarget = Math.min(Math.max(0, singleTarget), totalSingle);
+  const effectiveMultipleTarget = Math.min(Math.max(0, multipleTarget), totalMulti);
+  if (effectiveSingleTarget + effectiveMultipleTarget === 0) {
+    throw new Error('请至少设置 1 道单选题或多选题后再开始模拟考试');
+  }
 
   const singleCaps = scopedBank.chapters.map((ch) => ({
     id: ch.id,

@@ -53,6 +53,7 @@ export const STORAGE_KEYS = {
   WRONG_BOOK_MODE: 'sizheng_v1_wrong_book_mode',
   COMMUNITY_PROMPT_SEEN: 'sizheng_v1_qq_group_1140860209_seen',
   MOCK_PRIORITY_MODE: 'sizheng_v1_mock_priority_mode',
+  MOCK_CUSTOM_CONFIG: 'sizheng_v1_mock_custom_config',
 } as const;
 
 export const QQ_GROUP_NUMBER = '1140860209';
@@ -822,4 +823,58 @@ export function loadMockPriorityMode(): boolean {
 
 export function saveMockPriorityMode(enabled: boolean): void {
   safeSetString(STORAGE_KEYS.MOCK_PRIORITY_MODE, enabled ? 'true' : 'false');
+}
+
+export interface CustomMockSpec {
+  singleTarget: number;
+  multipleTarget: number;
+  durationMin: number;
+}
+
+export function clampCustomMockSpec(spec: Partial<CustomMockSpec>, fallback: CustomMockSpec): CustomMockSpec {
+  const clampInt = (v: unknown, min: number, max: number, def: number): number => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return def;
+    return Math.min(max, Math.max(min, Math.round(v)));
+  };
+  return {
+    singleTarget: clampInt(spec.singleTarget, 0, 100, fallback.singleTarget),
+    multipleTarget: clampInt(spec.multipleTarget, 0, 60, fallback.multipleTarget),
+    durationMin: clampInt(spec.durationMin, 5, 120, fallback.durationMin),
+  };
+}
+
+export function loadCustomMockSpec(courseId: CourseId): CustomMockSpec | null {
+  const map = safeReadJson<Record<string, Partial<CustomMockSpec>>>(
+    STORAGE_KEYS.MOCK_CUSTOM_CONFIG,
+    {},
+  );
+  const raw = map[courseId];
+  if (!raw || typeof raw !== 'object') return null;
+  if (
+    typeof raw.singleTarget !== 'number' ||
+    typeof raw.multipleTarget !== 'number' ||
+    typeof raw.durationMin !== 'number'
+  ) {
+    return null;
+  }
+  const normalized = clampCustomMockSpec(raw, {
+    singleTarget: 40,
+    multipleTarget: 10,
+    durationMin: 30,
+  });
+  if (normalized.singleTarget + normalized.multipleTarget <= 0) return null;
+  return normalized;
+}
+
+export function saveCustomMockSpec(courseId: CourseId, spec: CustomMockSpec | null): void {
+  const map = safeReadJson<Record<string, CustomMockSpec>>(STORAGE_KEYS.MOCK_CUSTOM_CONFIG, {});
+  if (!spec) {
+    if (courseId in map) {
+      delete map[courseId];
+      safeWriteJson(STORAGE_KEYS.MOCK_CUSTOM_CONFIG, map);
+    }
+    return;
+  }
+  map[courseId] = spec;
+  safeWriteJson(STORAGE_KEYS.MOCK_CUSTOM_CONFIG, map);
 }

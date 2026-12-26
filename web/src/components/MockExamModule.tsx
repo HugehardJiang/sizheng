@@ -31,7 +31,14 @@ import {
   resolveExcludedSectionSet,
 } from '../utils/examGenerator';
 import { playMilestoneSound, playSoftClick } from '../utils/sound';
-import { loadMockPriorityMode, saveMockPriorityMode } from '../utils/storage';
+import {
+  type CustomMockSpec,
+  clampCustomMockSpec,
+  loadCustomMockSpec,
+  loadMockPriorityMode,
+  saveCustomMockSpec,
+  saveMockPriorityMode,
+} from '../utils/storage';
 import {
   Badge,
   Button,
@@ -100,11 +107,77 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       () => Array.from(excludedSectionSet),
       [excludedSectionSet],
     );
-    const targetSingle = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
-    const targetMultiple = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
-    const durationLimitSec = mockConfig?.durationSec ?? MOCK_DURATION_SECONDS;
+    const defaultSingleTarget = mockConfig?.singleTarget ?? MOCK_SINGLE_TARGET;
+    const defaultMultipleTarget = mockConfig?.multipleTarget ?? MOCK_MULTIPLE_TARGET;
+    const defaultDurationMin = Math.round(
+      (mockConfig?.durationSec ?? MOCK_DURATION_SECONDS) / 60,
+    );
+    const defaultSpec = useMemo<CustomMockSpec>(
+      () => ({
+        singleTarget: defaultSingleTarget,
+        multipleTarget: defaultMultipleTarget,
+        durationMin: defaultDurationMin,
+      }),
+      [defaultSingleTarget, defaultMultipleTarget, defaultDurationMin],
+    );
+    const [customSpec, setCustomSpec] = useState<CustomMockSpec | null>(() =>
+      loadCustomMockSpec(courseId),
+    );
+    const activeSpec = customSpec ?? defaultSpec;
+    const targetSingle = activeSpec.singleTarget;
+    const targetMultiple = activeSpec.multipleTarget;
+    const durationMin = activeSpec.durationMin;
+    const durationLimitSec = durationMin * 60;
     const singlePoints = mockConfig?.singlePoints ?? 1.5;
     const multiplePoints = mockConfig?.multiplePoints ?? 2.5;
+    const isCustomSpec =
+      targetSingle !== defaultSingleTarget ||
+      targetMultiple !== defaultMultipleTarget ||
+      durationMin !== defaultDurationMin;
+
+    const effectiveMockConfig = useMemo<CourseMockConfig | undefined>(
+      () =>
+        mockConfig
+          ? {
+              ...mockConfig,
+              singleTarget: targetSingle,
+              multipleTarget: targetMultiple,
+              durationSec: durationLimitSec,
+            }
+          : {
+              singleTarget: targetSingle,
+              multipleTarget: targetMultiple,
+              durationSec: durationLimitSec,
+              singlePoints,
+              multiplePoints,
+              paceLimitSec: 24,
+              defaultSource: 'all_dedup',
+            },
+      [mockConfig, targetSingle, targetMultiple, durationLimitSec, singlePoints, multiplePoints],
+    );
+
+    const handleChangeCustomSpec = useCallback(
+      (next: CustomMockSpec) => {
+        const clamped = clampCustomMockSpec(next, defaultSpec);
+        const matchesDefault =
+          clamped.singleTarget === defaultSpec.singleTarget &&
+          clamped.multipleTarget === defaultSpec.multipleTarget &&
+          clamped.durationMin === defaultSpec.durationMin;
+        if (matchesDefault) {
+          setCustomSpec(null);
+          saveCustomMockSpec(courseId, null);
+        } else {
+          setCustomSpec(clamped);
+          saveCustomMockSpec(courseId, clamped);
+        }
+      },
+      [courseId, defaultSpec],
+    );
+
+    const handleResetCustomSpec = useCallback(() => {
+      setCustomSpec(null);
+      saveCustomMockSpec(courseId, null);
+    }, [courseId]);
     const sourceOptions = useMemo(
       () => getMockSourceOptions(banks, mockConfig),
       [banks, mockConfig],
@@ -252,6 +325,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `exam-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const maxScore = calculateExamScore(singleTotal, multipleTotal, singlePoints, multiplePoints);
       const record: MockExamRecord = {
         id: examUuid,
         courseId,
@@ -264,7 +338,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         multipleTotal,
         multipleCorrect,
         score,
-        maxScore: calculateExamScore(singleTotal, multipleTotal, singlePoints, multiplePoints),
+        maxScore,
         avgTimePerQuestionSec: answeredTotal > 0 ? Number((usedSec / answeredTotal).toFixed(1)) : 0,
         chapterStats: buildChapterBreakdown(qs, items, chapters),
         items,
@@ -291,7 +365,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         onTelemetryAnswers?.(telemetryItems);
       }
 
-      if (score >= 80) {
+      const ratioPct = maxScore > 0 ? (score / maxScore) * 100 : 0;
+      if (ratioPct >= 80) {
         playMilestoneSound(soundEnabled);
         onCelebrate();
       } else {
@@ -353,7 +428,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           { banks, chapters, questions, curatedBank },
           effectiveExamSource,
           records,
-          mockConfig,
+          effectiveMockConfig,
           undefined,
           excludedSectionSet,
         ),
@@ -364,7 +439,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         curatedBank,
         effectiveExamSource,
         records,
-        mockConfig,
+        effectiveMockConfig,
         excludedSectionSet,
       ],
     );
@@ -376,7 +451,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
               { banks, chapters, questions, curatedBank },
               'all_dedup',
               records,
-              mockConfig,
+              effectiveMockConfig,
               undefined,
               excludedSectionSet,
             )
@@ -388,7 +463,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         questions,
         curatedBank,
         records,
-        mockConfig,
+        effectiveMockConfig,
         excludedSectionSet,
         prioritySummary,
       ],
@@ -433,7 +508,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
               recentQuestionIds,
             }
           : undefined,
-        mockConfig,
+        effectiveMockConfig,
         undefined,
         excludedSectionSet,
       );
@@ -535,8 +610,15 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           chapters={chapters}
           excludedChapterIds={[]}
           excludedSectionIds={effectiveExcludedSectionIds}
+          defaultSingle={defaultSingleTarget}
+          defaultMultiple={defaultMultipleTarget}
+          defaultDurationMin={defaultDurationMin}
           targetSingle={targetSingle}
           targetMultiple={targetMultiple}
+          durationMin={durationMin}
+          singlePoints={singlePoints}
+          multiplePoints={multiplePoints}
+          isCustomSpec={isCustomSpec}
           effectiveSingle={prioritySummary.effectiveSingleTarget}
           effectiveMultiple={prioritySummary.effectiveMultipleTarget}
           effectiveMaxScore={calculateExamScore(
@@ -551,6 +633,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           examHistory={examHistory}
           onChangeSource={setExamSource}
           onTogglePriorityMode={handleTogglePriorityMode}
+          onChangeCustomSpec={handleChangeCustomSpec}
+          onResetCustomSpec={handleResetCustomSpec}
           onToggleExcludeChapter={onToggleExcludeChapter}
           onToggleExcludeSection={onToggleExcludeSection}
           onResetExcludedChapters={onResetExcludedChapters}
@@ -647,8 +731,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
                 <div className="flex items-center gap-2">
                   <Badge variant="subtle" size="md">
                     {currentQ.type === 'single'
-                      ? '单选题 · 1.5 分'
-                      : `多选题 · ${currentQ.options.length}选 · 2.5 分`}
+                      ? `单选题 · ${singlePoints} 分`
+                      : `多选题 · ${currentQ.options.length}选 · ${multiplePoints} 分`}
                   </Badge>
                   <span className="text-xs font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
                     第 {currentIndex + 1} / {examQuestions.length} 题
@@ -888,6 +972,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           key={activeReport.id}
           report={activeReport}
           reportQuestions={reportQuestions}
+          singlePoints={singlePoints}
+          multiplePoints={multiplePoints}
           onBackToLobby={() => setPhase('lobby')}
           onRestartExam={startNewExam}
         />

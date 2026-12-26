@@ -20,6 +20,10 @@ export const MockAnswerSheet: React.FC<MockAnswerSheetProps> = ({
   onJump,
 }) => {
   const answeredCount = examQuestions.filter((q) => (answers[q.id]?.length ?? 0) > 0).length;
+  const singleQuestions = examQuestions.filter((q) => q.type === 'single');
+  const multipleQuestions = examQuestions.filter((q) => q.type === 'multiple');
+  const singleCount = singleQuestions.length;
+  const multipleCount = multipleQuestions.length;
 
   const renderGrid = (slice: Question[], startIdx: number) => (
     <div className="grid grid-cols-5 gap-1.5">
@@ -73,18 +77,22 @@ export const MockAnswerSheet: React.FC<MockAnswerSheetProps> = ({
       </div>
 
       <div className="space-y-4">
-        <div>
-          <div className="mb-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-            单选题 (1–50)
+        {singleCount > 0 && (
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              单选题 (1–{singleCount})
+            </div>
+            {renderGrid(singleQuestions, 0)}
           </div>
-          {renderGrid(examQuestions.slice(0, 50), 0)}
-        </div>
-        <div>
-          <div className="mb-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-            多选题 (51–60)
+        )}
+        {multipleCount > 0 && (
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              多选题 ({singleCount + 1}–{singleCount + multipleCount})
+            </div>
+            {renderGrid(multipleQuestions, singleCount)}
           </div>
-          {renderGrid(examQuestions.slice(50), 50)}
-        </div>
+        )}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-zinc-200 pt-4 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">

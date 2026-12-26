@@ -1,6 +1,16 @@
-import { Check, ChevronDown, ChevronUp, EyeOff, Play } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  EyeOff,
+  Minus,
+  Play,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
-import { enterStyle } from '../../lib/motion';
+import { FOCUS_RING, enterStyle } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 import type { ChapterMeta, MockExamRecord } from '../../types';
 import {
@@ -8,6 +18,7 @@ import {
   type MockPriorityPoolSummary,
   resolveExcludedSectionSet,
 } from '../../utils/examGenerator';
+import type { CustomMockSpec } from '../../utils/storage';
 import {
   Badge,
   Button,
@@ -28,8 +39,15 @@ interface MockLobbyProps {
   chapters: ChapterMeta[];
   excludedChapterIds: readonly string[];
   excludedSectionIds?: readonly string[];
+  defaultSingle: number;
+  defaultMultiple: number;
+  defaultDurationMin: number;
   targetSingle: number;
   targetMultiple: number;
+  durationMin: number;
+  singlePoints: number;
+  multiplePoints: number;
+  isCustomSpec: boolean;
   effectiveSingle: number;
   effectiveMultiple: number;
   effectiveMaxScore: number;
@@ -40,6 +58,8 @@ interface MockLobbyProps {
   examHistory: MockExamRecord[];
   onChangeSource: (src: MockExamSource) => void;
   onTogglePriorityMode: (enabled: boolean) => void;
+  onChangeCustomSpec: (spec: CustomMockSpec) => void;
+  onResetCustomSpec: () => void;
   onToggleExcludeChapter?: (chapterId: string) => void;
   onToggleExcludeSection?: (sectionId: string) => void;
   onResetExcludedChapters?: () => void;
@@ -53,8 +73,15 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   chapters,
   excludedChapterIds,
   excludedSectionIds,
+  defaultSingle,
+  defaultMultiple,
+  defaultDurationMin,
   targetSingle,
   targetMultiple,
+  durationMin,
+  singlePoints,
+  multiplePoints,
+  isCustomSpec,
   effectiveSingle,
   effectiveMultiple,
   effectiveMaxScore,
@@ -65,6 +92,8 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   examHistory,
   onChangeSource,
   onTogglePriorityMode,
+  onChangeCustomSpec,
+  onResetCustomSpec,
   onToggleExcludeChapter,
   onToggleExcludeSection,
   onResetExcludedChapters,
@@ -72,11 +101,13 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   onOpenHistory,
 }) => {
   const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
   const excludedSectionSet = useMemo(
     () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
     [chapters, excludedChapterIds, excludedSectionIds],
   );
   const excludedSectionCount = excludedSectionSet.size;
+  const zeroTargetSpec = targetSingle + targetMultiple === 0;
   const hasNoQuestions = effectiveSingle + effectiveMultiple === 0;
   const isReducedPaper =
     !hasNoQuestions && (effectiveSingle < targetSingle || effectiveMultiple < targetMultiple);
@@ -85,6 +116,47 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
     title: opt.label,
     badge: opt.badge,
   }));
+
+  const presets = useMemo(() => {
+    const list: Array<{ label: string; spec: CustomMockSpec }> = [
+      {
+        label: `考纲默认 (${defaultSingle}单+${defaultMultiple}多)`,
+        spec: {
+          singleTarget: defaultSingle,
+          multipleTarget: defaultMultiple,
+          durationMin: defaultDurationMin,
+        },
+      },
+      {
+        label: '多选强化 (20单+20多)',
+        spec: { singleTarget: 20, multipleTarget: 20, durationMin: 25 },
+      },
+      {
+        label: '纯多选冲刺 (0单+30多)',
+        spec: { singleTarget: 0, multipleTarget: 30, durationMin: 20 },
+      },
+    ];
+    if (defaultSingle === 40 && defaultMultiple === 10) {
+      list.push({
+        label: '加量模考 (50单+10多)',
+        spec: { singleTarget: 50, multipleTarget: 10, durationMin: 30 },
+      });
+    } else {
+      list.push({
+        label: '紧凑模考 (40单+10多)',
+        spec: { singleTarget: 40, multipleTarget: 10, durationMin: 30 },
+      });
+    }
+    return list;
+  }, [defaultSingle, defaultMultiple, defaultDurationMin]);
+
+  const updateSpecField = (field: keyof CustomMockSpec, value: number) => {
+    onChangeCustomSpec({
+      singleTarget: field === 'singleTarget' ? value : targetSingle,
+      multipleTarget: field === 'multipleTarget' ? value : targetMultiple,
+      durationMin: field === 'durationMin' ? value : durationMin,
+    });
+  };
 
   const currentSourceLabel =
     sourceOptions.find((opt) => opt.id === examSource)?.label ?? examSource;
@@ -101,12 +173,14 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
       <Card radius="3xl" className="bui-enter p-6 text-center sm:p-8" style={enterStyle(0)}>
         <div className="flex justify-center">
           <StatusPill tone="neutral" dot>
-            全真机考仿真 · 30 分钟
+            {isCustomSpec
+              ? `自定义卷面 · ${durationMin} 分钟`
+              : `全真机考仿真 · ${durationMin} 分钟`}
           </StatusPill>
         </div>
 
         <h2 className="mt-4 text-2xl font-semibold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50">
-          三十分钟 · 全真模考
+          {isCustomSpec ? '自定义 · 全真模考' : `${durationMin} 分钟 · 全真模考`}
         </h2>
         <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
           按章节题量分层抽卷 · 仿真考场计时 · 交卷自动同步错题本
@@ -122,7 +196,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           </div>
           <div>
             <div className="text-lg font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-zinc-50">
-              30:00
+              {formatCountdown(durationMin * 60)}
             </div>
             <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">考场倒计时</div>
           </div>
@@ -143,6 +217,193 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
             tablistClassName="flex-wrap justify-center gap-0.5"
             tabClassName="px-2.5 py-1.5 text-xs sm:px-3.5 sm:text-[13px]"
           />
+        </div>
+
+        {/* Customizable Question Count & Duration Panel */}
+        <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <SlidersHorizontal
+                aria-hidden="true"
+                className="size-3.5 text-zinc-500 dark:text-zinc-400"
+              />
+              <span className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+                题量与时长
+              </span>
+              <Badge variant={isCustomSpec ? 'warning' : 'subtle'} size="sm">
+                {isCustomSpec
+                  ? `自定义 ${targetSingle}单+${targetMultiple}多`
+                  : `默认 ${defaultSingle}单+${defaultMultiple}多`}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2">
+              {isCustomSpec && (
+                <button
+                  type="button"
+                  onClick={onResetCustomSpec}
+                  className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-zinc-600 underline-offset-2 hover:text-zinc-950 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
+                >
+                  <RotateCcw aria-hidden="true" className="size-3" />
+                  <span>恢复默认</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={customizerOpen}
+                onClick={() => setCustomizerOpen((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] font-medium text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
+              >
+                <span>{customizerOpen ? '收起' : '自定义'}</span>
+                {customizerOpen ? (
+                  <ChevronUp aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <ChevronDown aria-hidden="true" className="size-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 tabular-nums dark:text-zinc-400">
+            单选 {targetSingle} 题（{singlePoints} 分/题）· 多选 {targetMultiple} 题（
+            {multiplePoints} 分/题）· 时长 {durationMin} 分钟
+          </p>
+
+          {customizerOpen && (
+            <div className="mt-3 space-y-3 border-t border-zinc-200/80 pt-3 dark:border-zinc-800">
+              {/* Quick Presets */}
+              <div className="flex flex-wrap gap-1.5">
+                {presets.map((p) => {
+                  const active =
+                    targetSingle === p.spec.singleTarget &&
+                    targetMultiple === p.spec.multipleTarget &&
+                    durationMin === p.spec.durationMin;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangeCustomSpec(p.spec)}
+                      className={cn(
+                        'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[11px] font-medium transition-colors',
+                        active
+                          ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-500',
+                        FOCUS_RING,
+                      )}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Precision Numeric Steppers */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {[
+                  {
+                    id: 'mock-custom-single',
+                    field: 'singleTarget' as const,
+                    label: '单选题数',
+                    unit: '题',
+                    value: targetSingle,
+                    min: 0,
+                    max: 100,
+                    step: 5,
+                    hint: `池内 ${prioritySummary.totalSingle} 题`,
+                  },
+                  {
+                    id: 'mock-custom-multiple',
+                    field: 'multipleTarget' as const,
+                    label: '多选题数',
+                    unit: '题',
+                    value: targetMultiple,
+                    min: 0,
+                    max: 60,
+                    step: 5,
+                    hint: `池内 ${prioritySummary.totalMultiple} 题`,
+                  },
+                  {
+                    id: 'mock-custom-duration',
+                    field: 'durationMin' as const,
+                    label: '考试时长',
+                    unit: '分',
+                    value: durationMin,
+                    min: 5,
+                    max: 120,
+                    step: 5,
+                    hint: '5–120 分钟',
+                  },
+                ].map((ctrl) => (
+                  <div
+                    key={ctrl.id}
+                    className="rounded-xl border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-950"
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <label
+                        htmlFor={ctrl.id}
+                        className="font-medium text-zinc-700 dark:text-zinc-300"
+                      >
+                        {ctrl.label}
+                      </label>
+                      <span className="text-[10px] text-zinc-400 tabular-nums dark:text-zinc-500">
+                        {ctrl.hint}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`减少${ctrl.label}`}
+                        disabled={ctrl.value <= ctrl.min}
+                        onClick={() =>
+                          updateSpecField(ctrl.field, Math.max(ctrl.min, ctrl.value - ctrl.step))
+                        }
+                        className={cn(
+                          'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800',
+                          FOCUS_RING,
+                        )}
+                      >
+                        <Minus aria-hidden="true" className="size-3" />
+                      </button>
+                      <input
+                        id={ctrl.id}
+                        type="number"
+                        inputMode="numeric"
+                        min={ctrl.min}
+                        max={ctrl.max}
+                        value={ctrl.value}
+                        onChange={(e) => {
+                          const parsed = Number.parseInt(e.target.value, 10);
+                          if (!Number.isNaN(parsed)) {
+                            updateSpecField(ctrl.field, parsed);
+                          } else if (e.target.value === '') {
+                            updateSpecField(ctrl.field, ctrl.min);
+                          }
+                        }}
+                        className={cn(
+                          'h-7 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-1.5 text-center text-xs font-semibold text-zinc-950 tabular-nums dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-50',
+                          FOCUS_RING,
+                        )}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`增加${ctrl.label}`}
+                        disabled={ctrl.value >= ctrl.max}
+                        onClick={() =>
+                          updateSpecField(ctrl.field, Math.min(ctrl.max, ctrl.value + ctrl.step))
+                        }
+                        className={cn(
+                          'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-700 transition-colors hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800',
+                          FOCUS_RING,
+                        )}
+                      >
+                        <Plus aria-hidden="true" className="size-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
@@ -321,7 +582,19 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           </div>
         )}
 
-        {hasNoQuestions ? (
+        {zeroTargetSpec ? (
+          <InlineAlert
+            tone="danger"
+            className="mx-auto mt-3 max-w-lg text-left"
+            title="请至少设置 1 道单选题或多选题"
+            description="当前自定义单选与多选题数均为 0，请调高任一题型数量或一键恢复考纲默认。"
+            action={
+              <Button variant="outline" size="xs" onClick={onResetCustomSpec}>
+                恢复默认配置
+              </Button>
+            }
+          />
+        ) : hasNoQuestions ? (
           <InlineAlert
             tone="danger"
             className="mx-auto mt-3 max-w-lg text-left"
@@ -390,8 +663,9 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           <CardContent>
             <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
               {examHistory.map((h) => {
+                const pct = h.maxScore > 0 ? (h.score / h.maxScore) * 100 : h.score;
                 const scoreVariant =
-                  h.score >= 80 ? 'success' : h.score >= 60 ? 'warning' : 'danger';
+                  pct >= 80 ? 'success' : pct >= 60 ? 'warning' : 'danger';
                 return (
                   <div
                     key={h.id}
