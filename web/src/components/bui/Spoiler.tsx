@@ -18,6 +18,10 @@ export interface SpoilerProps {
   onRevealedChange?: (revealed: boolean) => void;
   /** Accessible label while hidden. */
   label?: string;
+  /** Whether clicking an already-revealed spoiler hides it again. Defaults to true. */
+  toggleable?: boolean;
+  /** Tooltip shown when revealed and toggleable. */
+  hideTitle?: string;
   className?: string;
   'data-tour'?: string;
 }
@@ -337,12 +341,15 @@ export function Spoiler({
   defaultRevealed = false,
   onRevealedChange,
   label = '隐藏内容，点击或按回车显示',
+  toggleable = true,
+  hideTitle = '点击重新遮挡默背',
   className,
   'data-tour': dataTour,
 }: SpoilerProps) {
   const [ownRevealed, setOwnRevealed] = useState(defaultRevealed);
   const revealed = revealedProp ?? ownRevealed;
   const [clearing, setClearing] = useState(false);
+  const [hideNonce, setHideNonce] = useState(0);
   const rootRef = useRef<HTMLSpanElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -370,6 +377,15 @@ export function Spoiler({
     },
     [revealed, onRevealedChange],
   );
+
+  const hide = useCallback(() => {
+    if (!revealed || !toggleable) return;
+    waveRef.current = null;
+    setClearing(false);
+    setHideNonce((n) => n + 1);
+    setOwnRevealed(false);
+    onRevealedChange?.(false);
+  }, [revealed, toggleable, onRevealedChange]);
 
   useEffect(() => {
     if (!revealed) {
@@ -491,9 +507,18 @@ export function Spoiler({
       resize.disconnect();
       seen.disconnect();
     };
-  }, [showSpecks]);
+  }, [showSpecks, hideNonce]);
 
   const onClick = (event: MouseEvent<HTMLSpanElement>) => {
+    if (revealed) {
+      if (!toggleable) return;
+      // Preserve text drag-selection without accidentally hiding the keyword
+      if (typeof window !== 'undefined' && window.getSelection()?.toString()) {
+        return;
+      }
+      hide();
+      return;
+    }
     if (event.detail === 0) {
       reveal();
     } else {
@@ -504,7 +529,11 @@ export function Spoiler({
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      reveal();
+      if (revealed) {
+        hide();
+      } else {
+        reveal();
+      }
     }
   };
 
@@ -532,13 +561,20 @@ export function Spoiler({
     return (
       <span
         data-tour={dataTour}
+        aria-expanded={toggleable ? true : undefined}
+        title={toggleable ? hideTitle : undefined}
+        onClick={toggleable ? onClick : undefined}
+        onKeyDown={toggleable ? onKeyDown : undefined}
+        role={toggleable ? 'button' : undefined}
+        tabIndex={toggleable ? 0 : -1}
         className={cn(
           shape,
           'bui-kw-highlight outline-none',
+          toggleable &&
+            'cursor-pointer transition-opacity duration-150 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-1',
           className,
         )}
         ref={rootRef}
-        tabIndex={-1}
       >
         {text}
         {specksLayer}
@@ -550,6 +586,7 @@ export function Spoiler({
     <span
       data-tour={dataTour}
       aria-label={label}
+      aria-expanded={false}
       className={cn(
         shape,
         'cursor-pointer bg-zinc-900/[0.06] text-zinc-900 outline-none transition-colors duration-150 hover:bg-zinc-900/10 focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-1 dark:bg-white/[0.09] dark:text-zinc-100 dark:hover:bg-white/[0.14]',

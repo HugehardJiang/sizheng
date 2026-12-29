@@ -18,6 +18,17 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.11.3',
+    date: '2026-12-29',
+    title: '挖空自测支持二次点击重新遮挡默背',
+    highlights: [
+      {
+        tag: '优化',
+        text: '在「背诵要点」与「冲刺资料」开启挖空模糊模式后，点击已揭晓的关键词可随时重新变回粒子遮罩，方便看懂记忆后再次挡住进行默写自测（拖选复制文字时不会误触发遮挡）。',
+      },
+    ],
+  },
+  {
     version: '1.11.2',
     date: '2026-12-26',
     title: '马原模考默认 40 单 + 10 多，支持自由定制卷面',

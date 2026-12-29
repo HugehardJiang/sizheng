@@ -116,11 +116,17 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
     const allMastered = pointsCount > 0 && masteredCount === pointsCount;
     const masteryPct = pointsCount > 0 ? Math.round((masteredCount / pointsCount) * 100) : 0;
 
-    const handleSpoilerReveal = (key: string, revealed: boolean) => {
-      if (!revealed) return;
+    const handleSpoilerChange = (key: string, revealed: boolean) => {
       playSoftClick(soundEnabled);
-      setRevealedKeys((prev) => ({ ...prev, [key]: true }));
-      onClozeRevealed?.();
+      setRevealedKeys((prev) => {
+        if (revealed) return { ...prev, [key]: true };
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      if (revealed) {
+        onClozeRevealed?.();
+      }
     };
 
     const revealAll = () => {
@@ -276,7 +282,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
           {clozeMode && note && note.points.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs sm:px-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
               <span className="text-zinc-600 dark:text-zinc-400">
-                点击遮罩粒子揭晓关键词（已展开{' '}
+                点击遮罩揭晓关键词，再次点击可重新遮挡默背（已展开{' '}
                 <span className="font-semibold tabular-nums text-zinc-950 dark:text-zinc-50">
                   {revealedCount}/{totalClozes}
                 </span>{' '}
@@ -352,7 +358,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                               key={seg.key}
                               data-tour={seg.key === clozeKeys[0] ? 'first-cloze' : undefined}
                               revealed={Boolean(revealedKeys[seg.key])}
-                              onRevealedChange={(rev) => handleSpoilerReveal(seg.key, rev)}
+                              onRevealedChange={(rev) => handleSpoilerChange(seg.key, rev)}
                               label="隐藏考点关键词，点击或按回车显示"
                               className="mx-0.5"
                             >

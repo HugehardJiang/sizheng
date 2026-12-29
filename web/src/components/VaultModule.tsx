@@ -344,10 +344,14 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
       [visibleClozeKeys, revealedKeys],
     );
 
-    const handleSpoilerReveal = (key: string, revealed: boolean) => {
-      if (!revealed) return;
+    const handleSpoilerChange = (key: string, revealed: boolean) => {
       playSoftClick(soundEnabled);
-      setRevealedKeys((prev) => ({ ...prev, [key]: true }));
+      setRevealedKeys((prev) => {
+        if (revealed) return { ...prev, [key]: true };
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     };
 
     const handleRevealAll = () => {
@@ -837,7 +841,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
             {mode === 'comprehensive' && clozeMode && visibleClozeKeys.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs dark:border-zinc-800 dark:bg-zinc-900/60">
                 <span className="text-zinc-600 dark:text-zinc-400">
-                  考点位置提示已保留加粗，点击遮罩默背核心答案（已展开{' '}
+                  考点位置提示已保留加粗，点击遮罩查看答案、再次点击可重新遮挡（已展开{' '}
                   <span className="font-semibold text-zinc-950 tabular-nums dark:text-zinc-50">
                     {revealedCount}/{visibleClozeKeys.length}
                   </span>{' '}
@@ -923,7 +927,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                                             key={rIdx}
                                             revealed={Boolean(revealedKeys[key])}
                                             onRevealedChange={(rev) =>
-                                              handleSpoilerReveal(key, rev)
+                                              handleSpoilerChange(key, rev)
                                             }
                                             label="隐藏知识点答案，点击显示"
                                             className="mx-0.5"
