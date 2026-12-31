@@ -139,6 +139,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
+          setData(null);
           setError(err instanceof ApiError ? err.message : '加载排行榜失败，请稍后重试');
         }
       })
@@ -193,6 +194,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
     setError(null);
     try {
       await setLeaderboardOptIn(false);
+      setData(null);
       setConfirmLeave(false);
       setLoading(true);
       setRefreshNonce((n) => n + 1);
@@ -233,7 +235,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
   }
 
   // Gate View: unauthenticated or not opted in (ZERO other-user data exposed or rendered)
-  if (!data || !data.authenticated || !data.optedIn) {
+  if (!authenticated || !user || !data || !data.authenticated || !data.optedIn) {
     const participantCount = data?.participantCount ?? 0;
     return (
       <div className="mx-auto max-w-2xl space-y-4 px-3 py-6 sm:px-6 sm:py-10">
@@ -342,7 +344,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
       return `精准榜需在${formatCourseLabel(courseScope)}累计刷满 ${data.minAccuracyQuestions} 题后参与排名（当前已刷 ${me.attemptedQuestions} 题）。`;
     }
     if (sortBy === 'exams') {
-      return `在${formatCourseLabel(courseScope)}完成至少 1 次全真模考并同步后即可登上模考榜。`;
+      return `在${formatCourseLabel(courseScope)}完成至少 1 次 ≥30 题的模考并同步后即可上榜（统一按百分制折算）。`;
     }
     if (sortBy === 'mastered') {
       return `在${formatCourseLabel(courseScope)}至少掌握 1 题（连续答对 2 次且移出错题本）即可上掌握榜。`;
@@ -595,6 +597,11 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
           {sortBy === 'accuracy' && (
             <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
               满 {data.minAccuracyQuestions} 题入榜
+            </span>
+          )}
+          {sortBy === 'exams' && (
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              百分制折算 · ≥30 题卷
             </span>
           )}
         </div>

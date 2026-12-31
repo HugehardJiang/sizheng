@@ -33,6 +33,15 @@ func MigrateSQLiteToMySQL(ctx context.Context, sqlitePath, mysqlDSN string, out 
 	if out == nil {
 		out = io.Discard
 	}
+
+	var existingUsers int
+	if err := dst.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&existingUsers); err != nil {
+		return fmt.Errorf("检查目标 MySQL users 表失败: %w", err)
+	}
+	if existingUsers > 0 {
+		return fmt.Errorf("目标 MySQL 数据库非空（已有 %d 个用户），为防止主键冲突导致账号串号，请使用全新空库进行迁移", existingUsers)
+	}
+
 	fmt.Fprintf(out, "开始迁移 SQLite (%s) -> MySQL (%s)...\n", src.MaskedTarget(), dst.MaskedTarget())
 
 	copyTable := func(name, selectSQL, insertSQL string, scanCols int) (int, error) {
@@ -64,10 +73,10 @@ func MigrateSQLiteToMySQL(ctx context.Context, sqlitePath, mysqlDSN string, out 
 		return count, nil
 	}
 
-	// 1. users & community governance meta
+	// 1. users & community governance meta (plain INSERT so any unexpected conflict fails loudly)
 	if _, err := copyTable("users",
 		`SELECT id, username, display_name, email, password_hash, role, banned, trust_level, sync_seq, created_at_ms, updated_at_ms FROM users ORDER BY id ASC`,
-		`INSERT IGNORE INTO users (id, username, display_name, email, password_hash, role, banned, trust_level, sync_seq, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO users (id, username, display_name, email, password_hash, role, banned, trust_level, sync_seq, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		11,
 	); err != nil {
 		return err
@@ -80,14 +89,8 @@ func MigrateSQLiteToMySQL(ctx context.Context, sqlitePath, mysqlDSN string, out 
 		return err
 	}
 
-	// 2. sessions
-	if _, err := copyTable("sessions",
-		`SELECT token_hash, user_id, user_agent, ip_prefix, created_at_ms, expires_at_ms, last_seen_at_ms FROM sessions`,
-		`INSERT IGNORE INTO sessions (token_hash, user_id, user_agent, ip_prefix, created_at_ms, expires_at_ms, last_seen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		7,
-	); err != nil {
-		return err
-	}
+	// 2. sessions intentionally skipped by default for security (users re-login cleanly on new DB)
+	fmt.Fprintln(out, "  [SKIP] sessions（安全策略：迁移切换数据库后需重新登录）")
 
 	// 3. user_course_snapshots (already Zstd-compressed)
 	if _, err := copyTable("user_course_snapshots",

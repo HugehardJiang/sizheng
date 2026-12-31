@@ -71,6 +71,7 @@ import {
   onProgressExternalUpdate,
   saveCoursePrefs,
   saveMultipleVaultKeys,
+  syncProgressFromStorageEvent,
 } from './db';
 import {
   AccountDrawer,
@@ -595,18 +596,26 @@ function AppShell() {
     };
   }, [activeCourse]);
 
+  // Shared mock-exam leave guard covering ALL view-replacing navigation entries
+  const confirmLeaveMockExam = useCallback(
+    (msg = '模拟考试正在进行中，离开当前页面将丢失本次作答进度，确定要离开吗？') => {
+      if (!mockExamRunning) return true;
+      if (typeof window !== 'undefined' && !window.confirm(msg)) {
+        return false;
+      }
+      setMockExamRunning(false);
+      return true;
+    },
+    [mockExamRunning],
+  );
+
   // Course switch handler (header pill + Alt+1 / Alt+2)
   const handleCourseChange = useCallback(
     (nextCourse: KnownCourseId) => {
       if (nextCourse === activeCourse) return;
-      if (
-        mockExamRunning &&
-        typeof window !== 'undefined' &&
-        !window.confirm('模拟考试正在进行中，切换科目将丢失当前作答进度，确定要离开吗？')
-      ) {
+      if (!confirmLeaveMockExam('模拟考试正在进行中，切换科目将丢失当前作答进度，确定要离开吗？')) {
         return;
       }
-      setMockExamRunning(false);
       playSoftClick(soundEnabled);
       setActiveCourse(nextCourse);
       saveActiveCourse(nextCourse);
@@ -617,7 +626,7 @@ function AppShell() {
       const cfg = getCourseConfig(nextCourse);
       notify(`已切换至「${cfg.shortName}」· ${cfg.name}`);
     },
-    [activeCourse, mockExamRunning, soundEnabled, vaultDataByCourse, notify],
+    [activeCourse, confirmLeaveMockExam, soundEnabled, vaultDataByCourse, notify],
   );
 
   // Global keyboard shortcuts: Cmd/Ctrl+K search, Alt+1 / Alt+2 course switch
@@ -663,21 +672,29 @@ function AppShell() {
       if (!e.key) return;
       switch (e.key) {
         case STORAGE_KEYS.RECORDS: {
-          const next = loadRecords();
-          recordsRef.current = next;
-          setRecords(next);
-          setNowTs(Date.now());
+          const synced = syncProgressFromStorageEvent(e.key, e.newValue);
+          if (synced) {
+            recordsRef.current = synced.records;
+            setRecords(synced.records);
+            setNowTs(Date.now());
+          }
           break;
         }
-        case STORAGE_KEYS.EXAM_HISTORY:
-          setExamHistory(loadExamHistory());
+        case STORAGE_KEYS.EXAM_HISTORY: {
+          const synced = syncProgressFromStorageEvent(e.key, e.newValue);
+          if (synced) setExamHistory(synced.examHistory);
           break;
-        case STORAGE_KEYS.CUSTOM_NOTES:
-          setCustomNotes(loadCustomNotes());
+        }
+        case STORAGE_KEYS.CUSTOM_NOTES: {
+          const synced = syncProgressFromStorageEvent(e.key, e.newValue);
+          if (synced) setCustomNotes(synced.customNotes);
           break;
-        case STORAGE_KEYS.COURSE_PREFS:
-          setCoursePrefsMap(loadAllCoursePrefs());
+        }
+        case STORAGE_KEYS.COURSE_PREFS: {
+          const synced = syncProgressFromStorageEvent(e.key, e.newValue);
+          if (synced) setCoursePrefsMap(synced.coursePrefs);
           break;
+        }
         case STORAGE_KEYS.THEME:
           setTheme(loadTheme());
           break;
@@ -997,6 +1014,7 @@ function AppShell() {
 
   const handleJumpToNoteFromDrill = useCallback(
     (sectionId: string, pointId?: string) => {
+      if (!confirmLeaveMockExam()) return;
       setSearchDrill(null);
       setActiveTab('study');
       setStudySprintActive(false);
@@ -1006,11 +1024,12 @@ function AppShell() {
       }
       handleHighlightPoint(pointId ?? null);
     },
-    [handleHighlightPoint, updateActiveCoursePrefs],
+    [confirmLeaveMockExam, handleHighlightPoint, updateActiveCoursePrefs],
   );
 
   const handleSelectNotePoint = useCallback(
     (pointId: string) => {
+      if (!confirmLeaveMockExam()) return;
       setSearchDrill(null);
       setActiveTab('study');
       setStudySprintActive(false);
@@ -1026,10 +1045,13 @@ function AppShell() {
         }
       }, 120);
     },
-    [handleHighlightPoint],
+    [confirmLeaveMockExam, handleHighlightPoint],
   );
 
   const handleGlobalQuickSprint = useCallback(() => {
+    if (!confirmLeaveMockExam('模拟考试正在进行中，进入快刷专练将丢失本次作答进度，确定要离开吗？')) {
+      return;
+    }
     if (activeDedupedQuestions.length === 0) {
       notify('所有章节均已屏蔽，请先取消屏蔽部分章节后再开始快刷');
       return;
@@ -1046,7 +1068,7 @@ function AppShell() {
       exitLabel: '返回上一视图',
       questions: picked,
     });
-  }, [activeDedupedQuestions, telemetryMap, courseConfig.shortName, notify]);
+  }, [confirmLeaveMockExam, activeDedupedQuestions, telemetryMap, courseConfig.shortName, notify]);
 
   const handleToggleZenMode = useCallback(() => {
     playSoftClick(soundEnabled);
@@ -1081,6 +1103,7 @@ function AppShell() {
 
   const handleJumpToWeakSection = useCallback(
     (sectionId: string) => {
+      if (!confirmLeaveMockExam()) return;
       setSearchDrill(null);
       setStudySprintActive(false);
       setActiveTab('study');
@@ -1088,7 +1111,7 @@ function AppShell() {
       setStudyViewMode('practice');
       setHighlightPointId(null);
     },
-    [updateActiveCoursePrefs],
+    [confirmLeaveMockExam, updateActiveCoursePrefs],
   );
 
   const handleToggleSound = useCallback(() => {
@@ -1853,16 +1876,8 @@ function AppShell() {
   );
   const handleTabChange = useCallback(
     (tab: ActiveTab) => {
-      if (
-        mockExamRunning &&
-        tab !== activeTab &&
-        typeof window !== 'undefined' &&
-        !window.confirm('模拟考试正在进行中，离开当前页面将丢失本次作答进度，确定要离开吗？')
-      ) {
+      if (tab !== activeTab && !confirmLeaveMockExam()) {
         return;
-      }
-      if (tab !== activeTab) {
-        setMockExamRunning(false);
       }
       setSearchDrill(null);
       setStudySprintActive(false);
@@ -1871,7 +1886,7 @@ function AppShell() {
         window.scrollTo({ top: 0, behavior: 'instant' });
       }
     },
-    [mockExamRunning, activeTab],
+    [activeTab, confirmLeaveMockExam],
   );
   const handleOpenSearchModal = useCallback(() => setSearchModalOpen(true), []);
   const handleCloseSearchModal = useCallback(() => setSearchModalOpen(false), []);
@@ -1911,19 +1926,27 @@ function AppShell() {
 
   const handleExitSearchDrill = useCallback(() => setSearchDrill(null), []);
   const handleStartSearchDrill = useCallback(
-    (title: string, qs: Question[]) => setSearchDrill({ title, questions: qs }),
-    [],
+    (title: string, qs: Question[]) => {
+      if (!confirmLeaveMockExam('模拟考试正在进行中，进入搜题专练将丢失本次作答进度，确定要离开吗？')) {
+        return;
+      }
+      setSearchDrill({ title, questions: qs });
+    },
+    [confirmLeaveMockExam],
   );
 
   // Vault unlock via server-managed dynamic passcodes + DEK envelope decryption
   const handleSecretTrigger = useCallback(() => {
     if (activeVaultData) {
+      if (activeTab !== 'vault' && !confirmLeaveMockExam()) {
+        return;
+      }
       setSearchDrill(null);
       setActiveTab('vault');
       return;
     }
     setVaultModalOpen(true);
-  }, [activeVaultData]);
+  }, [activeVaultData, activeTab, confirmLeaveMockExam]);
 
   const handleUnlockVault = useCallback(
     async (passcode: string) => {
@@ -2058,6 +2081,9 @@ function AppShell() {
 
   const handleJumpToErrataQuestion = useCallback(
     async (courseId: CourseId, questionId: string) => {
+      if (!confirmLeaveMockExam('模拟考试正在进行中，回看纠错题目将丢失本次作答进度，确定要离开吗？')) {
+        return;
+      }
       if (isKnownCourseId(courseId) && courseId !== activeCourse) {
         setActiveCourse(courseId);
         saveActiveCourse(courseId);
@@ -2087,7 +2113,7 @@ function AppShell() {
         questions: [q],
       });
     },
-    [activeCourse, questionLookupByCourse, notify],
+    [activeCourse, confirmLeaveMockExam, questionLookupByCourse, notify],
   );
 
   const renderFeedbackAction = useCallback(
@@ -2331,8 +2357,9 @@ function AppShell() {
               </div>
             )}
             {activeTab === 'leaderboard' ? (
-              <div key="leaderboard" className="animate-page-in">
+              <div key={`leaderboard:${user?.id ?? 'guest'}`} className="animate-page-in">
                 <LeaderboardModule
+                  key={user?.id ?? 'guest'}
                   activeCourse={activeCourse}
                   onRequireAuth={() => openAuthDialog('login')}
                   onSyncNow={() => syncState.syncNow()}
@@ -2689,6 +2716,7 @@ function AppShell() {
                 }
               : undefined
           }
+          onLogoutNotice={notify}
         />
 
         <LegacyImportModal
@@ -2701,6 +2729,7 @@ function AppShell() {
               `已成功迁入${label}进度：${summary.recordCount} 题记录、${summary.examCount} 次模考`,
             );
           }}
+          onSyncAfterImport={() => void syncState.syncNow()}
           onPromptAuth={(mode) => {
             setLegacyImportOpen(false);
             openAuthDialog(mode);

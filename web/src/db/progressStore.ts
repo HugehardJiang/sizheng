@@ -11,7 +11,15 @@ import type {
   QuestionRecord,
   SectionNote,
 } from '../types';
-import { idbDeleteMany, idbGet, idbGetAll, idbPut, STORE_NAMES } from './schema';
+import { idbDelete, idbDeleteMany, idbGet, idbGetAll, idbPut, STORE_NAMES } from './schema';
+
+export const MAX_NOTE_BYTES = 128 * 1024;
+const UNSYNCED_STASH_PREFIX = 'unsynced_stash:';
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
 
 export type DirtyEntityType = 'record' | 'exam' | 'note' | 'pref';
 
@@ -429,6 +437,144 @@ export async function resetLocalUserSessionData(): Promise<ProgressSnapshot> {
   return cloneSnapshot(empty);
 }
 
+interface UnsyncedStashRecord {
+  key: string;
+  userId: number;
+  snapshot: Omit<ProgressSnapshot, 'vaultKeys'>;
+  dirtyItems: DirtyQueueItem[];
+  savedAtMs: number;
+}
+
+/**
+ * Seals unsynced dirty items + local progress under an account-scoped IndexedDB slot
+ * before logout clears the shared workspace, preventing data loss on offline/timed-out logout.
+ * Guests and other user IDs never read this slot.
+ */
+export async function stashUnsyncedProgressForUser(userId: number): Promise<number> {
+  if (!userId || userId <= 0) return 0;
+  const dirtyItems = await getDirtyQueue().catch(() => []);
+  if (dirtyItems.length === 0) return 0;
+
+  const snap = getLocalProgressSnapshot();
+  const key = `${UNSYNCED_STASH_PREFIX}${userId}`;
+  const prev = await idbGet<UnsyncedStashRecord>(STORE_NAMES.KV, key);
+
+  const mergedDirtyMap = new Map<string, DirtyQueueItem>();
+  for (const it of prev?.dirtyItems ?? []) {
+    mergedDirtyMap.set(it.key, it);
+  }
+  for (const it of dirtyItems) {
+    const existing = mergedDirtyMap.get(it.key);
+    if (!existing || it.updatedAtMs >= existing.updatedAtMs) {
+      mergedDirtyMap.set(it.key, it);
+    }
+  }
+  const mergedDirty = Array.from(mergedDirtyMap.values());
+
+  const mergedSnap = prev
+    ? {
+        records: mergeRecordMaps(prev.snapshot.records, snap.records),
+        examHistory: mergeExamHistory(prev.snapshot.examHistory, snap.examHistory),
+        customNotes: mergeCustomNotes(prev.snapshot.customNotes, snap.customNotes),
+        coursePrefs: mergeCoursePrefsMap(prev.snapshot.coursePrefs, snap.coursePrefs),
+      }
+    : {
+        records: snap.records,
+        examHistory: snap.examHistory,
+        customNotes: snap.customNotes,
+        coursePrefs: snap.coursePrefs,
+      };
+
+  await idbPut<UnsyncedStashRecord>(STORE_NAMES.KV, {
+    key,
+    userId,
+    snapshot: mergedSnap,
+    dirtyItems: mergedDirty,
+    savedAtMs: Date.now(),
+  });
+  return mergedDirty.length;
+}
+
+/**
+ * Restores and removes any account-scoped unsynced stash when the SAME user signs back in.
+ */
+export async function restoreStashedProgressForUser(userId: number): Promise<number> {
+  if (!userId || userId <= 0) return 0;
+  const key = `${UNSYNCED_STASH_PREFIX}${userId}`;
+  const stash = await idbGet<UnsyncedStashRecord>(STORE_NAMES.KV, key);
+  if (!stash || stash.userId !== userId) return 0;
+
+  const cur = getLocalProgressSnapshot();
+  const merged: ProgressSnapshot = {
+    records: mergeRecordMaps(cur.records, stash.snapshot.records ?? {}),
+    examHistory: mergeExamHistory(cur.examHistory, stash.snapshot.examHistory ?? []),
+    customNotes: mergeCustomNotes(cur.customNotes, stash.snapshot.customNotes ?? {}),
+    coursePrefs: mergeCoursePrefsMap(cur.coursePrefs, stash.snapshot.coursePrefs ?? {}),
+    vaultKeys: cur.vaultKeys,
+  };
+  latestSnapshot = merged;
+  persistProgressSnapshot(merged);
+  if (stash.dirtyItems.length > 0) {
+    await enqueueDirtyBatch(stash.dirtyItems);
+  }
+  await idbDelete(STORE_NAMES.KV, key);
+  notifyProgressUpdate(cloneSnapshot(merged));
+  return stash.dirtyItems.length;
+}
+
+/**
+ * Safely reconciles a cross-tab localStorage `storage` event directly from `newValue`
+ * using CRDT merging (instead of reading stale in-memory latestSnapshot).
+ * When `newValue === null` (explicit logout/reset in another tab), resets that slice cleanly.
+ */
+export function syncProgressFromStorageEvent(
+  storageKey: string,
+  newValue: string | null,
+): ProgressSnapshot | null {
+  const cur = ensureLatestSnapshot();
+  let next: ProgressSnapshot;
+
+  const parseOrNull = <T,>(raw: string | null): T | null => {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  if (storageKey === PROGRESS_LS_KEYS.RECORDS) {
+    const incoming = newValue === null ? null : parseOrNull<Record<string, QuestionRecord>>(newValue);
+    next = {
+      ...cur,
+      records: newValue === null ? {} : incoming ? mergeRecordMaps(cur.records, incoming) : cur.records,
+    };
+  } else if (storageKey === PROGRESS_LS_KEYS.EXAM_HISTORY) {
+    const incoming = newValue === null ? null : parseOrNull<MockExamRecord[]>(newValue);
+    next = {
+      ...cur,
+      examHistory: newValue === null ? [] : incoming ? mergeExamHistory(cur.examHistory, incoming) : cur.examHistory,
+    };
+  } else if (storageKey === PROGRESS_LS_KEYS.CUSTOM_NOTES) {
+    const incoming = newValue === null ? null : parseOrNull<Record<string, SectionNote>>(newValue);
+    next = {
+      ...cur,
+      customNotes: newValue === null ? {} : incoming ? mergeCustomNotes(cur.customNotes, incoming) : cur.customNotes,
+    };
+  } else if (storageKey === PROGRESS_LS_KEYS.COURSE_PREFS) {
+    const incoming = newValue === null ? null : parseOrNull<Record<string, CoursePrefs>>(newValue);
+    next = {
+      ...cur,
+      coursePrefs: newValue === null ? {} : incoming ? mergeCoursePrefsMap(cur.coursePrefs, incoming) : cur.coursePrefs,
+    };
+  } else {
+    return null;
+  }
+
+  latestSnapshot = next;
+  return cloneSnapshot(next);
+}
+
 // ============================================================================
 // Dirty Queue (for CRDT Delta Sync)
 // ============================================================================
@@ -569,6 +715,71 @@ export function buildDeltaPayloadFromQueue(items: readonly DirtyQueueItem[]): Sy
     ...(notes.length > 0 ? { notes } : {}),
     ...(prefs.length > 0 ? { prefs } : {}),
   };
+}
+
+export interface DeltaChunkOptions {
+  maxBytes?: number;
+  maxRecords?: number;
+  maxExams?: number;
+  maxNotes?: number;
+  maxPrefs?: number;
+}
+
+/**
+ * Splits a SyncDeltaPayload into sequential chunks strictly bounded by both item count
+ * and UTF-8 JSON byte size so large initial merges never hit the server's 4 MiB HTTP 413 cap.
+ */
+export function splitDeltaPayloadIntoChunks(
+  payload: SyncDeltaPayload,
+  opts: DeltaChunkOptions = {},
+): SyncDeltaPayload[] {
+  const maxBytes = opts.maxBytes ?? Math.floor(1.5 * 1024 * 1024);
+  const maxRecords = opts.maxRecords ?? 1000;
+  const maxExams = opts.maxExams ?? 40;
+  const maxNotes = opts.maxNotes ?? 20;
+  const maxPrefs = opts.maxPrefs ?? 20;
+
+  const chunks: SyncDeltaPayload[] = [];
+  let cur: SyncDeltaPayload = {};
+  let curBytes = 64;
+
+  const hasContent = (p: SyncDeltaPayload) =>
+    Boolean(p.records?.length || p.exams?.length || p.notes?.length || p.prefs?.length);
+
+  const flush = () => {
+    if (hasContent(cur)) {
+      chunks.push(cur);
+      cur = {};
+      curBytes = 64;
+    }
+  };
+
+  const pushItem = <K extends keyof SyncDeltaPayload>(
+    field: K,
+    item: NonNullable<SyncDeltaPayload[K]>[number],
+    maxCount: number,
+  ) => {
+    const itemBytes = utf8ByteLength(JSON.stringify(item)) + 2;
+    const curLen = cur[field]?.length ?? 0;
+    if (hasContent(cur) && (curLen >= maxCount || curBytes + itemBytes > maxBytes)) {
+      flush();
+    }
+    const list = (cur[field] ?? []) as Array<NonNullable<SyncDeltaPayload[K]>[number]>;
+    list.push(item);
+    cur[field] = list as SyncDeltaPayload[K];
+    curBytes += itemBytes;
+  };
+
+  for (const r of payload.records ?? []) pushItem('records', r, maxRecords);
+  for (const ex of payload.exams ?? []) pushItem('exams', ex, maxExams);
+  for (const n of payload.notes ?? []) pushItem('notes', n, maxNotes);
+  for (const p of payload.prefs ?? []) pushItem('prefs', p, maxPrefs);
+  flush();
+
+  if (chunks.length === 0) {
+    return [{}];
+  }
+  return chunks;
 }
 
 /**
@@ -856,7 +1067,7 @@ export function mergeLegacyNormalizedProgress(
     exams?: MockExamRecord[];
     notes?: Record<string, SectionNote>;
   },
-  options?: { enqueueDirty?: boolean; ackSeq?: number },
+  options?: { enqueueDirty?: boolean; ackSeq?: number; preserveCursor?: boolean },
 ): ProgressSnapshot {
   const current = getLocalProgressSnapshot();
 
@@ -964,7 +1175,7 @@ export function mergeLegacyNormalizedProgress(
     void enqueueDirtyBatch(items);
   }
 
-  if (typeof options?.ackSeq === 'number') {
+  if (typeof options?.ackSeq === 'number' && !options.preserveCursor) {
     const prevMeta = loadSyncMeta();
     saveSyncMeta({
       ...prevMeta,

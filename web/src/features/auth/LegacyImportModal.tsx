@@ -43,6 +43,7 @@ export interface LegacyImportModalProps {
     noteCount: number;
   }) => void;
   onPromptAuth?: (mode: 'register' | 'login') => void;
+  onSyncAfterImport?: () => void;
 }
 
 type ImportTab = 'code' | 'json';
@@ -134,6 +135,7 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
   defaultSource = 'mayuan',
   onImportSuccess,
   onPromptAuth,
+  onSyncAfterImport,
 }) => {
   const { authenticated } = useAuth();
   const [activeTab, setActiveTab] = useState<ImportTab>('code');
@@ -162,10 +164,15 @@ export const LegacyImportModal: React.FC<LegacyImportModalProps> = ({
 
   const applyServerMigrateResult = (res: LegacyMigrateResponse) => {
     const localData = convertNormalizedToLocalInput(res.normalized);
+    // Do NOT jump lastSyncSeq forward to res.ackSeq here: another device may have pushed updates
+    // between our last cursor and res.ackSeq. Trigger a normal sync right after import instead.
     mergeLegacyNormalizedProgress(res.source, localData, {
       enqueueDirty: authenticated && !res.mergedToCloud,
-      ackSeq: res.ackSeq,
+      preserveCursor: true,
     });
+    if (authenticated && res.mergedToCloud) {
+      onSyncAfterImport?.();
+    }
     const nextSummary = {
       source: res.source,
       recordCount: res.summary.recordCount,

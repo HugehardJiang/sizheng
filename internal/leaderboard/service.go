@@ -537,28 +537,44 @@ func (s *Service) RefreshUserStats(ctx context.Context, userID int64) error {
 		_ = lRows.Close()
 	}
 
-	// 3. Mock exam summaries
+	// 3. Mock exam summaries (normalized to 0..100 and >= MinLeaderboardExamQuestions)
 	eRows, err := s.store.ReadDB.QueryContext(ctx, `
-		SELECT course_id, COUNT(*), COALESCE(MAX(score), 0)
+		SELECT course_id, score, payload_json
 		FROM user_exam_records
 		WHERE user_id = ?
-		GROUP BY course_id
 	`, userID)
 	if err != nil {
 		return err
 	}
 	for eRows.Next() {
 		var cid string
-		var cnt int
-		var best float64
-		if err := eRows.Scan(&cid, &cnt, &best); err == nil {
+		var rawScore float64
+		var payload string
+		if err := eRows.Scan(&cid, &rawScore, &payload); err == nil {
+			pct, ok := syncsvc.NormalizeExamLeaderboardScore(rawScore, []byte(payload))
+			if !ok {
+				continue
+			}
 			if agg := ensure(cid); agg != nil {
-				agg.examCount = cnt
-				agg.bestScore = best
+				agg.examCount++
+				if pct > agg.bestScore {
+					agg.bestScore = pct
+				}
 			}
 		}
 	}
 	_ = eRows.Close()
+
+	// Ensure any course row already present in user_leaderboard_stats gets exam counters zeroed if pruned.
+	if stRows, err := s.store.ReadDB.QueryContext(ctx, `SELECT course_id FROM user_leaderboard_stats WHERE user_id = ?`, userID); err == nil {
+		for stRows.Next() {
+			var cid string
+			if stRows.Scan(&cid) == nil {
+				ensure(cid)
+			}
+		}
+		_ = stRows.Close()
+	}
 
 	if len(byCourse) == 0 {
 		return nil

@@ -43,9 +43,31 @@ func (s *Service) RequireAuth(next http.Handler) http.Handler {
 	}))
 }
 
-// RequireAdmin ensures the request is authenticated as role == "admin".
+// RequireFreshAuth verifies the session directly against DB (bypassing caches) for sensitive operations.
+func (s *Service) RequireFreshAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(SessionCookieName)
+		if err != nil || c.Value == "" {
+			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "请先登录账号")
+			return
+		}
+		sess, err := s.LookupSessionFresh(r.Context(), c.Value)
+		if err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "internal_error", "校验登录状态失败")
+			return
+		}
+		if sess == nil {
+			httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "登录已失效，请重新登录")
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireAdmin ensures the request is authenticated directly from DB as non-banned role == "admin".
 func (s *Service) RequireAdmin(next http.Handler) http.Handler {
-	return s.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return s.RequireFreshAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sess := SessionFromContext(r.Context())
 		if sess == nil || sess.User.Role != "admin" {
 			httpx.WriteError(w, http.StatusForbidden, "forbidden", "需要管理员权限")
@@ -87,8 +109,8 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.Handle("GET /api/v1/auth/me", s.OptionalAuth(http.HandlerFunc(s.handleMe)))
 	mux.Handle("GET /api/v1/auth/sessions", s.RequireAuth(http.HandlerFunc(s.handleListSessions)))
-	mux.Handle("DELETE /api/v1/auth/sessions/{id}", s.RequireAuth(http.HandlerFunc(s.handleRevokeSession)))
-	mux.Handle("POST /api/v1/auth/password", s.RequireAuth(http.HandlerFunc(s.handleChangePassword)))
+	mux.Handle("DELETE /api/v1/auth/sessions/{id}", s.RequireFreshAuth(http.HandlerFunc(s.handleRevokeSession)))
+	mux.Handle("POST /api/v1/auth/password", s.RequireFreshAuth(http.HandlerFunc(s.handleChangePassword)))
 }
 
 func writeRateLimitSec(w http.ResponseWriter, sec int, msg string) {
@@ -205,7 +227,10 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
-		_ = s.Logout(r.Context(), HashSessionToken(c.Value))
+		if err := s.Logout(r.Context(), HashSessionToken(c.Value)); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "logout_failed", "退出登录失败，请稍后重试")
+			return
+		}
 	}
 	s.clearSessionCookie(w, r)
 	httpx.WriteOK(w, map[string]any{"ok": true})

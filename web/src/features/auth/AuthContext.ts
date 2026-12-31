@@ -3,6 +3,11 @@ import type { UserDTO } from '../../api';
 
 export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error' | 'offline';
 
+export interface LogoutResult {
+  serverRevoked: boolean;
+  stashedPendingCount: number;
+}
+
 export interface AuthContextValue {
   user: UserDTO | null;
   loading: boolean;
@@ -10,7 +15,7 @@ export interface AuthContextValue {
   isAdmin: boolean;
   refreshUser: () => Promise<UserDTO | null>;
   setUser: (user: UserDTO | null) => void;
-  logout: () => Promise<void>;
+  logout: () => Promise<LogoutResult>;
   registerBeforeLogout: (fn: () => Promise<void>) => () => void;
 }
 

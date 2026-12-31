@@ -35,8 +35,9 @@ func TestMigrateSQLiteToMySQLCoversAllSchemaTables(t *testing.T) {
 			t.Fatal(err)
 		}
 		checked++
-		// user_question_records is intentionally converted into user_course_snapshots.
-		if !strings.Contains(src, `"`+tbl+`"`) && tbl != "user_question_records" {
+		// user_question_records is converted into user_course_snapshots;
+		// sessions is intentionally skipped so migrated users re-authenticate cleanly.
+		if !strings.Contains(src, `"`+tbl+`"`) && tbl != "user_question_records" && tbl != "sessions" {
 			t.Errorf("schema table %q is missing from internal/cli/migrate.go!", tbl)
 		}
 	}
@@ -45,5 +46,14 @@ func TestMigrateSQLiteToMySQLCoversAllSchemaTables(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("expected at least one schema table")
+	}
+	if !strings.Contains(src, "SELECT COUNT(*) FROM users") {
+		t.Error("expected migrate.go to verify target MySQL users table is empty before migrating")
+	}
+	if strings.Contains(src, "INSERT IGNORE INTO users") {
+		t.Error("expected migrate.go not to use INSERT IGNORE INTO users")
+	}
+	if strings.Contains(src, "INSERT IGNORE INTO sessions") {
+		t.Error("expected migrate.go to skip copying sessions by default")
 	}
 }

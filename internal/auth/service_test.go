@@ -180,3 +180,46 @@ func TestInvalidateLocalCachesEvictOnlyL1(t *testing.T) {
 		t.Fatal("expected user session evicted by InvalidateLocalUserCache")
 	}
 }
+
+func TestLookupSessionFreshAndRequireAdminBypassStaleCache(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newTestAuthService(t)
+	adm, err := svc.CreateUserCLI(ctx, "freshadm", "Password123", "Adm", "", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rawTok, err := svc.Login(ctx, "freshadm", "Password123", "test", "127.0.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Warm L1 cache with role=admin
+	if s, err := svc.LookupSession(ctx, rawTok); err != nil || s == nil || s.User.Role != "admin" {
+		t.Fatalf("expected cached admin session, got s=%+v err=%v", s, err)
+	}
+
+	// Simulate stale cache after DB demotion (bypassing cache invalidation as if Redis DEL failed).
+	if _, err := st.WriteDB.ExecContext(ctx, `UPDATE users SET role = 'user' WHERE id = ?`, adm.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := svc.RequireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: rawTok})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected RequireAdmin to reject demoted admin via DB lookup (403), got %d", rec.Code)
+	}
+
+	// Simulate DB ban bypassing cache invalidation: LookupSessionFresh returns nil.
+	if _, err := st.WriteDB.ExecContext(ctx, `UPDATE users SET banned = 1 WHERE id = ?`, adm.ID); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := svc.LookupSessionFresh(ctx, rawTok)
+	if err != nil || fresh != nil {
+		t.Fatalf("expected LookupSessionFresh to return nil for banned user, got fresh=%+v err=%v", fresh, err)
+	}
+}

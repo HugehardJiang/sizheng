@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -328,5 +329,93 @@ func BenchmarkZstdSnapshot1000MergeRecompress(b *testing.B) {
 		if _, err := EncodeCourseSnapshot(m); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestSyncDeltaRejectedOversizedNotesAndCrossCourseExamPrune(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "sync_safety.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	authSvc := auth.NewService(st, httpx.DefaultIPExtractor())
+	u, err := authSvc.CreateUserCLI(ctx, "syncuser", "Password123", "SyncUser", "", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := NewDeltaService(st)
+
+	// 1. Oversized note (>128 KiB) must be reported in RejectedNotes while valid note persists.
+	bigText := make([]byte, MaxNoteBytes+100)
+	for i := range bigText {
+		bigText[i] = 'a'
+	}
+	bigJSON, _ := json.Marshal(map[string]string{"title": "too big", "content": string(bigText)})
+	okJSON := json.RawMessage(`{"title":"ok","overview":"valid"}`)
+
+	resp, err := delta.SyncDelta(ctx, u.ID, DeltaRequest{
+		Notes: []DeltaNote{
+			{CourseID: "mayuan", SectionID: "mayuan:ch0-s1", Note: bigJSON, UpdatedAt: 1735600000000},
+			{CourseID: "mayuan", SectionID: "mayuan:ch0-s2", Note: okJSON, UpdatedAt: 1735600000001},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SyncDelta notes: %v", err)
+	}
+	if len(resp.RejectedNotes) != 1 || resp.RejectedNotes[0].EntityID != "mayuan:ch0-s1" || resp.RejectedNotes[0].Reason != "note_too_large" {
+		t.Fatalf("expected oversized note reported in RejectedNotes, got %+v", resp.RejectedNotes)
+	}
+	var savedCount int
+	if err := st.ReadDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_custom_notes WHERE user_id = ?`, u.ID).Scan(&savedCount); err != nil || savedCount != 1 {
+		t.Fatalf("expected 1 valid note saved, got %d err=%v", savedCount, err)
+	}
+
+	// 2. Seed 1 qualifying mayuan exam (95/100), then insert 200 newer xigai exams -> mayuan stats must reset to (0, 0).
+	_, err = delta.SyncDelta(ctx, u.ID, DeltaRequest{
+		Exams: []DeltaExam{
+			{
+				ExamID:    "my-old-1",
+				CourseID:  "mayuan",
+				Score:     95,
+				CreatedAt: 1735000000000,
+				Payload:   json.RawMessage(`{"maxScore":100,"singleTotal":40,"multipleTotal":10}`),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("seed mayuan exam: %v", err)
+	}
+	batch1 := make([]DeltaExam, 0, 100)
+	batch2 := make([]DeltaExam, 0, 100)
+	for i := 0; i < 200; i++ {
+		ex := DeltaExam{
+			ExamID:    fmt.Sprintf("xg-%03d", i),
+			CourseID:  "xigai",
+			Score:     80,
+			CreatedAt: 1735100000000 + int64(i)*1000,
+			Payload:   json.RawMessage(`{"maxScore":100,"singleTotal":50,"multipleTotal":10}`),
+		}
+		if i < 100 {
+			batch1 = append(batch1, ex)
+		} else {
+			batch2 = append(batch2, ex)
+		}
+	}
+	if _, err := delta.SyncDelta(ctx, u.ID, DeltaRequest{Exams: batch1}); err != nil {
+		t.Fatalf("sync batch1: %v", err)
+	}
+	if _, err := delta.SyncDelta(ctx, u.ID, DeltaRequest{Exams: batch2}); err != nil {
+		t.Fatalf("sync batch2: %v", err)
+	}
+
+	var myCnt int
+	var myBest float64
+	if err := st.ReadDB.QueryRowContext(ctx, `SELECT mock_exam_count, best_exam_score FROM user_leaderboard_stats WHERE user_id = ? AND course_id = 'mayuan'`, u.ID).Scan(&myCnt, &myBest); err != nil {
+		t.Fatalf("query mayuan leaderboard stats: %v", err)
+	}
+	if myCnt != 0 || myBest != 0 {
+		t.Fatalf("expected pruned mayuan exam stats reset to (0, 0), got (%d, %.1f)", myCnt, myBest)
 	}
 }

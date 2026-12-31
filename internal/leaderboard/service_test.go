@@ -237,3 +237,61 @@ func TestReciprocalLeaderboardPrivacyAndRankings(t *testing.T) {
 		t.Fatalf("expected alice removed from bob's board, got %+v", bobAfter)
 	}
 }
+
+func TestLeaderboardNormalizesExamScoresAndFiltersMiniPapers(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "lb_norm.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	authSvc := auth.NewService(st, httpx.DefaultIPExtractor())
+	deltaSvc := syncsvc.NewDeltaService(st)
+	lbSvc := NewService(st)
+	deltaSvc.SetOnStatsUpdated(func(int64) { lbSvc.InvalidateLocalCache() })
+
+	stdUser, _ := authSvc.CreateUserCLI(ctx, "std_user", "Password123", "Std", "", "user")
+	bigUser, _ := authSvc.CreateUserCLI(ctx, "big_user", "Password123", "Big", "", "user")
+	miniUser, _ := authSvc.CreateUserCLI(ctx, "mini_user", "Password123", "Mini", "", "user")
+
+	// Standard 100/100 (50Q) -> 100.0
+	_, _ = deltaSvc.SyncDelta(ctx, stdUser.ID, syncsvc.DeltaRequest{
+		Exams: []syncsvc.DeltaExam{{
+			ExamID: "e-std", CourseID: "mayuan", Score: 100, CreatedAt: 1735600000000,
+			Payload: json.RawMessage(`{"maxScore":100,"singleTotal":40,"multipleTotal":10}`),
+		}},
+	})
+	// Custom 110/200 (100Q) -> 55.0 (must rank BELOW 100/100!)
+	_, _ = deltaSvc.SyncDelta(ctx, bigUser.ID, syncsvc.DeltaRequest{
+		Exams: []syncsvc.DeltaExam{{
+			ExamID: "e-big", CourseID: "mayuan", Score: 110, CreatedAt: 1735600000000,
+			Payload: json.RawMessage(`{"maxScore":200,"singleTotal":100,"multipleTotal":0}`),
+		}},
+	})
+	// Mini 10/10 (5Q < 30 threshold) -> excluded from exam leaderboard!
+	_, _ = deltaSvc.SyncDelta(ctx, miniUser.ID, syncsvc.DeltaRequest{
+		Exams: []syncsvc.DeltaExam{{
+			ExamID: "e-mini", CourseID: "mayuan", Score: 10, CreatedAt: 1735600000000,
+			Payload: json.RawMessage(`{"maxScore":10,"singleTotal":5,"multipleTotal":0}`),
+		}},
+	})
+
+	for _, u := range []*auth.UserDTO{stdUser, bigUser, miniUser} {
+		if _, err := lbSvc.SetOptIn(ctx, u.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	board, err := lbSvc.GetBoard(ctx, stdUser, "mayuan", "exams", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Entries) != 2 {
+		t.Fatalf("expected 2 qualifying entries (mini excluded), got %+v", board.Entries)
+	}
+	if board.Entries[0].Username != "std_user" || board.Entries[0].BestExamScore != 100.0 ||
+		board.Entries[1].Username != "big_user" || board.Entries[1].BestExamScore != 55.0 {
+		t.Fatalf("unexpected normalized exam ranking: %+v", board.Entries)
+	}
+}

@@ -36,6 +36,7 @@ export interface AccountDrawerProps {
   onOpenLegacyImport?: () => void;
   onOpenMyReports?: () => void;
   onOpenAdmin?: () => void;
+  onLogoutNotice?: (msg: string) => void;
 }
 
 const INPUT_CLASS = cn(
@@ -77,6 +78,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
   onOpenLegacyImport,
   onOpenMyReports,
   onOpenAdmin,
+  onLogoutNotice,
 }) => {
   const { user, isAdmin, logout } = useAuth();
   const [sessions, setSessions] = useState<SessionDTO[]>([]);
@@ -168,7 +170,20 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
-      await logout();
+      const res = await logout();
+      if (onLogoutNotice) {
+        if (!res.serverRevoked && res.stashedPendingCount > 0) {
+          onLogoutNotice(
+            `本机已锁定退出（网络恢复后自动完成服务端注销）；${res.stashedPendingCount} 条未同步进度已安全封存，重新登录本账号将自动续传。`,
+          );
+        } else if (!res.serverRevoked) {
+          onLogoutNotice('本机已锁定退出，网络恢复后将自动完成服务端会话注销。');
+        } else if (res.stashedPendingCount > 0) {
+          onLogoutNotice(
+            `已安全退出，${res.stashedPendingCount} 条未同步进度已暂存本机，下次登录本账号自动恢复续传。`,
+          );
+        }
+      }
       onClose();
     } finally {
       setLoggingOut(false);

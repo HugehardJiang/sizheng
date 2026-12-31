@@ -104,11 +104,18 @@ export interface SyncDeltaRequest {
   prefs?: SyncPrefDelta[];
 }
 
+export interface RejectedSyncEntity {
+  courseId: string;
+  entityId: string;
+  reason: string;
+}
+
 export interface SyncDeltaResponse {
   ok: true;
   ackSeq: number;
   serverTimeMs: number;
   deltas: SyncDeltasBundle;
+  rejectedNotes?: RejectedSyncEntity[];
 }
 
 export type LegacySource = 'mayuan' | 'xigai';

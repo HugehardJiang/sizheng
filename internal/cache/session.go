@@ -3,13 +3,17 @@ package cache
 import (
 	"context"
 	"fmt"
+	"log"
 	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-const redisL1SessionTTL = 30 * time.Second
+const (
+	redisL1SessionTTL    = 30 * time.Second
+	redisSessionCacheTTL = 15 * time.Minute
+)
 
 type l1Session struct {
 	userID     int64
@@ -69,11 +73,15 @@ func (c *Cache) SetSession(ctx context.Context, tokenHash string, userID int64, 
 	if !c.Enabled() {
 		return
 	}
+	redisTTL := ttl
+	if redisTTL > redisSessionCacheTTL {
+		redisTTL = redisSessionCacheTTL
+	}
 	pipe := c.rdb.Pipeline()
-	pipe.Set(ctx, c.sessKey(tokenHash), payload, ttl)
+	pipe.Set(ctx, c.sessKey(tokenHash), payload, redisTTL)
 	ukey := c.userSessKey(userID)
 	pipe.SAdd(ctx, ukey, tokenHash)
-	pipe.Expire(ctx, ukey, ttl+time.Minute)
+	pipe.Expire(ctx, ukey, redisTTL+time.Minute)
 	_, _ = pipe.Exec(ctx)
 }
 
@@ -89,29 +97,57 @@ func (c *Cache) SetSessionL1(tokenHash string, userID int64, payload []byte, ttl
 }
 
 // DeleteSession revokes a single session token immediately across L1, Redis, and peer nodes via Pub/Sub.
-func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) {
+// Retries once on transient Redis failure and logs a warning if deletion fails.
+func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
 	if c == nil || tokenHash == "" {
-		return
+		return nil
 	}
 	c.evictL1Token(tokenHash)
 	if !c.Enabled() {
-		return
+		return nil
 	}
-	_ = c.rdb.Del(ctx, c.sessKey(tokenHash)).Err()
-	_ = c.Publish(ctx, c.EventsChannel(), "session:revoke_token:"+tokenHash)
+	err := c.rdb.Del(ctx, c.sessKey(tokenHash)).Err()
+	if err != nil {
+		time.Sleep(50 * time.Millisecond)
+		err = c.rdb.Del(ctx, c.sessKey(tokenHash)).Err()
+	}
+	if err != nil {
+		log.Printf("[WARN] redis DeleteSession failed for token prefix %.8s: %v", tokenHash, err)
+	}
+	if pubErr := c.Publish(ctx, c.EventsChannel(), "session:revoke_token:"+tokenHash); pubErr != nil {
+		log.Printf("[WARN] redis Publish session revoke failed: %v", pubErr)
+		if err == nil {
+			err = pubErr
+		}
+	}
+	return err
 }
 
 // DeleteUserSessions revokes ALL active sessions for userID across L1, Redis, and peer nodes via Pub/Sub.
-func (c *Cache) DeleteUserSessions(ctx context.Context, userID int64) {
+// Retries once on transient Redis failure and logs a warning if deletion fails.
+func (c *Cache) DeleteUserSessions(ctx context.Context, userID int64) error {
 	if c == nil || userID <= 0 {
-		return
+		return nil
 	}
 	c.evictL1User(userID)
 	if !c.Enabled() {
-		return
+		return nil
 	}
-	_, _ = luaDeleteUserSessions.Run(ctx, c.rdb, []string{c.userSessKey(userID)}, c.prefix+"sess:").Result()
-	_ = c.Publish(ctx, c.EventsChannel(), fmt.Sprintf("session:revoke:%d", userID))
+	_, err := luaDeleteUserSessions.Run(ctx, c.rdb, []string{c.userSessKey(userID)}, c.prefix+"sess:").Result()
+	if err != nil {
+		time.Sleep(50 * time.Millisecond)
+		_, err = luaDeleteUserSessions.Run(ctx, c.rdb, []string{c.userSessKey(userID)}, c.prefix+"sess:").Result()
+	}
+	if err != nil {
+		log.Printf("[WARN] redis DeleteUserSessions failed for user=%d: %v", userID, err)
+	}
+	if pubErr := c.Publish(ctx, c.EventsChannel(), fmt.Sprintf("session:revoke:%d", userID)); pubErr != nil {
+		log.Printf("[WARN] redis Publish user revoke failed for user=%d: %v", userID, pubErr)
+		if err == nil {
+			err = pubErr
+		}
+	}
+	return err
 }
 
 func (c *Cache) setL1Session(tokenHash string, userID int64, payload []byte, ttl time.Duration) {

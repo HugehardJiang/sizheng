@@ -439,7 +439,12 @@ func (s *Service) LookupSession(ctx context.Context, rawToken string) (*AuthSess
 				if nowMs-cached.LastSeen > lastSeenThrottle.Milliseconds() {
 					s.touchSessionAsync(tokHash, nowMs)
 					cached.LastSeen = nowMs
-					s.cacheSetSession(ctx, cached)
+					// Only refresh local L1 entry; never extend Redis TTL from a cached copy.
+					if updatedRaw, mErr := json.Marshal(cached); mErr == nil {
+						if ttl := time.Until(time.UnixMilli(cached.ExpiresAt)); ttl > 0 {
+							s.distCache.SetSessionL1(tokHash, cached.User.ID, updatedRaw, ttl)
+						}
+					}
 				}
 				return &cached, nil
 			}
@@ -456,6 +461,19 @@ func (s *Service) LookupSession(ctx context.Context, rawToken string) (*AuthSess
 		}
 		return &cached, nil
 	}
+
+	return s.LookupSessionFresh(ctx, rawToken)
+}
+
+// LookupSessionFresh bypasses L1 and Redis caches and reads authoritative session/role/ban state from DB.
+// Used for privileged admin checks and sensitive account mutations (password change, device revoke).
+func (s *Service) LookupSessionFresh(ctx context.Context, rawToken string) (*AuthSession, error) {
+	rawToken = strings.TrimSpace(rawToken)
+	if rawToken == "" {
+		return nil, nil
+	}
+	tokHash := HashSessionToken(rawToken)
+	nowMs := time.Now().UnixMilli()
 
 	var sess AuthSession
 	var email sql.NullString
@@ -499,14 +517,16 @@ func (s *Service) touchSessionAsync(tokHash string, nowMs int64) {
 	}()
 }
 
-// Logout revokes the given session token hash immediately across all nodes.
+// Logout revokes the given session token hash in DB first, then evicts caches across all nodes.
 func (s *Service) Logout(ctx context.Context, tokenHash string) error {
 	if tokenHash == "" {
 		return nil
 	}
+	if _, err := s.store.WriteDB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash); err != nil {
+		return err
+	}
 	s.cacheDeleteToken(ctx, tokenHash)
-	_, err := s.store.WriteDB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
-	return err
+	return nil
 }
 
 // ListSessions returns active sessions for userID.

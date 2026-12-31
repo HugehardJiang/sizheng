@@ -1,6 +1,7 @@
 import { ArrowRightLeft, Cloud, Compass, Download, FileUp, RotateCcw, Save } from 'lucide-react';
 import React, { useId, useState } from 'react';
 import { FOCUS_RING } from '../lib/motion';
+import { MAX_NOTE_BYTES, utf8ByteLength } from '../db';
 import { cn } from '../lib/utils';
 import type {
   BackupPayload,
@@ -184,6 +185,12 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
           selectedSecId,
           secMeta?.title ?? selectedSecId,
         );
+        const byteLen = utf8ByteLength(JSON.stringify(parsed));
+        if (byteLen > MAX_NOTE_BYTES) {
+          throw new Error(
+            `Markdown 笔记序列化后约 ${(byteLen / 1024).toFixed(1)} KiB，超过 128 KiB 云同步上限`,
+          );
+        }
         onSaveCustomSectionNote(selectedSecId, parsed);
         setMarkdownText(text);
         const msg = `已导入本节 Markdown 笔记：${secMeta?.title ?? selectedSecId}`;
@@ -193,6 +200,14 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
         const json = JSON.parse(text) as { sections?: Record<string, SectionNote> };
         if (!json.sections || typeof json.sections !== 'object') {
           throw new Error('JSON 缺少 sections 字段');
+        }
+        const oversizedSections = Object.entries(json.sections)
+          .filter(([, note]) => utf8ByteLength(JSON.stringify(note)) > MAX_NOTE_BYTES)
+          .map(([sid]) => sid);
+        if (oversizedSections.length > 0) {
+          throw new Error(
+            `以下 ${oversizedSections.length} 个小节笔记超过 128 KiB 云同步上限（${oversizedSections.slice(0, 3).join('、')}），请精简后再导入`,
+          );
         }
         onImportNotesJson(json.sections);
         if (json.sections[selectedSecId]) {
@@ -220,6 +235,17 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
       selectedSecId,
       secMeta?.title ?? selectedSecId,
     );
+    const byteLen = utf8ByteLength(JSON.stringify(parsed));
+    if (byteLen > MAX_NOTE_BYTES) {
+      const kb = (byteLen / 1024).toFixed(1);
+      setStatusAlert({
+        tone: 'danger',
+        title: '笔记体积超过云同步上限（128 KiB）',
+        description: `当前小节序列化后约 ${kb} KiB，请拆分或精简后再保存，以免无法同步至云端。`,
+      });
+      onNotify(`保存失败：单节笔记 ${kb} KiB 超过 128 KiB 上限`);
+      return;
+    }
     onSaveCustomSectionNote(selectedSecId, parsed);
     setStatusAlert({
       tone: 'success',

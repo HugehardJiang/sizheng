@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,13 +16,22 @@ import (
 )
 
 const (
-	maxRecordsPerDelta = 10000
-	maxExamsPerDelta   = 200
-	maxNotesPerDelta   = 80
-	maxPrefsPerDelta   = 20
-	maxStoredExams     = 200
-	maxAnsweredCache   = 4096
+	maxRecordsPerDelta          = 10000
+	maxExamsPerDelta            = 200
+	maxNotesPerDelta            = 80
+	maxPrefsPerDelta            = 20
+	maxStoredExams              = 200
+	maxAnsweredCache            = 4096
+	MaxNoteBytes                = 128 * 1024
+	MinLeaderboardExamQuestions = 30
 )
+
+// RejectedEntity reports an item skipped during SyncDelta (e.g. oversized note).
+type RejectedEntity struct {
+	CourseID string `json:"courseId"`
+	EntityID string `json:"entityId"`
+	Reason   string `json:"reason"`
+}
 
 // DeltaRequest is the request payload for POST /api/v1/sync/delta.
 type DeltaRequest struct {
@@ -42,10 +52,11 @@ type DeltaBundle struct {
 
 // DeltaResponse is the response payload for POST /api/v1/sync/delta.
 type DeltaResponse struct {
-	OK           bool        `json:"ok"`
-	AckSeq       int64       `json:"ackSeq"`
-	ServerTimeMs int64       `json:"serverTimeMs"`
-	Deltas       DeltaBundle `json:"deltas"`
+	OK            bool             `json:"ok"`
+	AckSeq        int64            `json:"ackSeq"`
+	ServerTimeMs  int64            `json:"serverTimeMs"`
+	Deltas        DeltaBundle      `json:"deltas"`
+	RejectedNotes []RejectedEntity `json:"rejectedNotes,omitempty"`
 }
 
 // DeltaService executes deterministic CRDT merges in SQLite WAL or MySQL 5.7/8.0
@@ -242,6 +253,7 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 	mergedRecordsBack := make([]DeltaRecord, 0)
 	mergedNotesBack := make([]DeltaNote, 0)
 	mergedPrefsBack := make([]DeltaPref, 0)
+	rejectedNotes := make([]RejectedEntity, 0)
 	updatedSnapshots := make(map[string]map[string]DeltaRecord, len(courseOrder))
 	examCourses := make(map[string]bool)
 	isMySQL := s.store.IsMySQL()
@@ -326,6 +338,28 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			}
 		}
 		if insertedExam {
+			// Record courses of any exams about to be pruned so cross-course leaderboard stats never go stale!
+			prunedRows, pErr := tx.QueryContext(ctx, `
+				SELECT DISTINCT course_id
+				FROM user_exam_records
+				WHERE user_id = ? AND exam_id NOT IN (
+					SELECT exam_id FROM (
+						SELECT exam_id FROM user_exam_records
+						WHERE user_id = ?
+						ORDER BY created_at_ms DESC
+						LIMIT ?
+					) AS keep_exams
+				)
+			`, userID, userID, maxStoredExams)
+			if pErr == nil {
+				for prunedRows.Next() {
+					var pcid string
+					if prunedRows.Scan(&pcid) == nil && strings.TrimSpace(pcid) != "" {
+						examCourses[strings.ToLower(strings.TrimSpace(pcid))] = true
+					}
+				}
+				_ = prunedRows.Close()
+			}
 			// Derived-table subquery wrapper is required by MySQL 5.7/8.0 (avoids Error 1093) and valid in SQLite!
 			_, err := tx.ExecContext(ctx, `
 				DELETE FROM user_exam_records
@@ -342,14 +376,9 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 				return err
 			}
 			for cid := range examCourses {
-				var exCnt int
-				var bestScore float64
-				if err := tx.QueryRowContext(ctx, `
-					SELECT COUNT(*), COALESCE(MAX(score), 0)
-					FROM user_exam_records
-					WHERE user_id = ? AND course_id = ?
-				`, userID, cid).Scan(&exCnt, &bestScore); err != nil {
-					return err
+				exCnt, bestScore, sErr := SummarizeCourseExams(ctx, tx, userID, cid)
+				if sErr != nil {
+					return sErr
 				}
 				if err := s.upsertLeaderboardExamStatsTx(ctx, tx, userID, cid, exCnt, bestScore, nowMs, isMySQL); err != nil {
 					return err
@@ -381,16 +410,29 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 		for _, n := range req.Notes {
 			courseID := strings.TrimSpace(n.CourseID)
 			secID := strings.TrimSpace(n.SectionID)
-			if courseID == "" || secID == "" || len(n.Note) > 128*1024 {
+			if courseID == "" || secID == "" {
+				continue
+			}
+			secID = CanonicalizeID(courseID, secID)
+			if len(n.Note) > MaxNoteBytes {
+				rejectedNotes = append(rejectedNotes, RejectedEntity{
+					CourseID: courseID,
+					EntityID: secID,
+					Reason:   "note_too_large",
+				})
 				continue
 			}
 			if len(n.Note) == 0 {
 				n.Note = json.RawMessage(`{}`)
 			}
 			if !json.Valid(n.Note) {
+				rejectedNotes = append(rejectedNotes, RejectedEntity{
+					CourseID: courseID,
+					EntityID: secID,
+					Reason:   "invalid_json",
+				})
 				continue
 			}
-			secID = CanonicalizeID(courseID, secID)
 
 			var curUpd int64
 			var curJSON string
@@ -515,10 +557,11 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 	deltas.Prefs = appendUniquePrefs(deltas.Prefs, mergedPrefsBack)
 
 	return &DeltaResponse{
-		OK:           true,
-		AckSeq:       ackSeq,
-		ServerTimeMs: time.Now().UnixMilli(),
-		Deltas:       deltas,
+		OK:            true,
+		AckSeq:        ackSeq,
+		ServerTimeMs:  time.Now().UnixMilli(),
+		Deltas:        deltas,
+		RejectedNotes: rejectedNotes,
 	}, nil
 }
 
@@ -686,6 +729,71 @@ func (s *DeltaService) upsertLeaderboardExamStatsTx(ctx context.Context, tx *sql
 			updated_at_ms = excluded.updated_at_ms
 	`, userID, courseID, examCount, bestScore, nowMs)
 	return err
+}
+
+// NormalizeExamLeaderboardScore converts a mock exam's raw score into a 0..100 normalized percentage
+// and excludes short/custom mini-papers under MinLeaderboardExamQuestions.
+func NormalizeExamLeaderboardScore(rawScore float64, payloadJSON []byte) (normalizedPct float64, qualified bool) {
+	var meta struct {
+		MaxScore      float64           `json:"maxScore"`
+		SingleTotal   int               `json:"singleTotal"`
+		MultipleTotal int               `json:"multipleTotal"`
+		Items         []json.RawMessage `json:"items"`
+	}
+	if len(payloadJSON) > 0 {
+		_ = json.Unmarshal(payloadJSON, &meta)
+	}
+	qCount := meta.SingleTotal + meta.MultipleTotal
+	if qCount == 0 {
+		qCount = len(meta.Items)
+	}
+	if qCount > 0 && qCount < MinLeaderboardExamQuestions {
+		return 0, false
+	}
+	maxScore := meta.MaxScore
+	if maxScore <= 0 {
+		maxScore = 100.0
+	}
+	pct := math.Round(rawScore*1000.0/maxScore) / 10.0
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	return pct, true
+}
+
+// SummarizeCourseExams computes qualifying exam count and best normalized 0..100 score for (userID, courseID).
+func SummarizeCourseExams(ctx context.Context, q queryContexter, userID int64, courseID string) (int, float64, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT score, payload_json
+		FROM user_exam_records
+		WHERE user_id = ? AND course_id = ?
+	`, userID, courseID)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+
+	qualifiedCount := 0
+	bestPct := 0.0
+	for rows.Next() {
+		var rawScore float64
+		var payload string
+		if err := rows.Scan(&rawScore, &payload); err != nil {
+			return 0, 0, err
+		}
+		pct, ok := NormalizeExamLeaderboardScore(rawScore, []byte(payload))
+		if !ok {
+			continue
+		}
+		qualifiedCount++
+		if pct > bestPct {
+			bestPct = pct
+		}
+	}
+	return qualifiedCount, bestPct, rows.Err()
 }
 
 func countAnsweredRecords(m map[string]DeltaRecord) int {
