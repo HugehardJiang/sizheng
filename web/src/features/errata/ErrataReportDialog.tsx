@@ -163,11 +163,25 @@ const ErrataReportFormBody: React.FC<ErrataReportBodyProps> = ({
       {category === 'wrong_answer' && question.options.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            <span>建议正确答案</span>
+            <span>建议正确答案（按原题选项编号）</span>
             <span className="text-[11px] font-normal text-zinc-500">
               {question.type === 'multiple' ? '可多选' : '单选'}
             </span>
           </div>
+          {!isJudge && (
+            <ul className="space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-[11px] leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-400">
+              {question.options.map((opt) => (
+                <li key={opt.key} className="flex items-start gap-1.5">
+                  <span className="bui-mono shrink-0 font-semibold text-zinc-800 dark:text-zinc-200">
+                    {opt.key}.
+                  </span>
+                  <span className="min-w-0 truncate" title={opt.text}>
+                    {opt.text}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex flex-wrap gap-1.5">
             {question.options.map((opt) => {
               const selected = suggestedKeys.includes(opt.key);
@@ -182,6 +196,7 @@ const ErrataReportFormBody: React.FC<ErrataReportBodyProps> = ({
                 <button
                   key={opt.key}
                   type="button"
+                  title={opt.text}
                   aria-pressed={selected}
                   onClick={() => toggleSuggestedKey(opt.key)}
                   className={cn(

@@ -368,6 +368,16 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
                       {q.stem}
                     </p>
 
+                    {!it.isCorrect && !isUnanswered && q.type !== 'judge' && q.options.length > 0 && (
+                      <p className="mt-1.5 text-xs text-rose-700 dark:text-rose-300">
+                        <span className="font-semibold">你的选择：</span>
+                        {q.options
+                          .filter((o) => it.userAnswer.includes(o.key))
+                          .map((o) => `${o.key}.${o.text}`)
+                          .join('；')}
+                      </p>
+                    )}
+
                     {q.type !== 'judge' && q.options.length > 0 && (
                       <p className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-300">
                         <span className="font-semibold">正确项：</span>

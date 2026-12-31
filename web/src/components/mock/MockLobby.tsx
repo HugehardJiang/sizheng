@@ -52,12 +52,14 @@ interface MockLobbyProps {
   effectiveMultiple: number;
   effectiveMaxScore: number;
   priorityMode: boolean;
+  shuffleOptions?: boolean;
   prioritySummary: MockPriorityPoolSummary;
   canExpandToAllDedup: boolean;
   canExpandScopePool?: boolean;
   examHistory: MockExamRecord[];
   onChangeSource: (src: MockExamSource) => void;
   onTogglePriorityMode: (enabled: boolean) => void;
+  onToggleShuffleOptions?: () => void;
   onChangeCustomSpec: (spec: CustomMockSpec) => void;
   onResetCustomSpec: () => void;
   onToggleExcludeChapter?: (chapterId: string) => void;
@@ -86,12 +88,14 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   effectiveMultiple,
   effectiveMaxScore,
   priorityMode,
+  shuffleOptions = false,
   prioritySummary,
   canExpandToAllDedup,
   canExpandScopePool = false,
   examHistory,
   onChangeSource,
   onTogglePriorityMode,
+  onToggleShuffleOptions,
   onChangeCustomSpec,
   onResetCustomSpec,
   onToggleExcludeChapter,
@@ -432,6 +436,33 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
               : '已切为纯随机分层抽卷，不避开历史已做题（适合考前无偏估分）。'}
           </p>
         </div>
+
+        {onToggleShuffleOptions && (
+          <div className="mx-auto mt-3 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+            <div className="flex items-center justify-between gap-3">
+              <label
+                htmlFor="mock-shuffle-options-switch"
+                className="flex min-w-0 cursor-pointer flex-wrap items-center gap-1.5 select-none"
+              >
+                <span className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
+                  选项随机排序
+                </span>
+                <Badge variant="subtle" size="sm">
+                  防位置记忆
+                </Badge>
+              </label>
+              <SwitchPill
+                id="mock-shuffle-options-switch"
+                size="sm"
+                checked={shuffleOptions}
+                onCheckedChange={() => onToggleShuffleOptions()}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+              单选/多选选项自动打乱顺序，判断题及含「以上都是」项自动保持逻辑顺序（与日常刷题设置同步）。
+            </p>
+          </div>
+        )}
 
         {/* Exam Chapter & Section Scope Selector */}
         {(onToggleExcludeChapter || onToggleExcludeSection) && chapters.length > 0 && (

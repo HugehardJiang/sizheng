@@ -1,7 +1,8 @@
 import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { cn } from '../../lib/utils';
 import type { Question } from '../../types';
+import { getShuffledOptions, mapCanonicalKeysToDisplay } from '../../utils/optionShuffle';
 import { Badge, Button, Card } from '../bui';
 
 interface ReviewQuestionCardProps {
@@ -10,6 +11,8 @@ interface ReviewQuestionCardProps {
   actions: React.ReactNode;
   showAnswer: boolean;
   notePointHeadings?: string[];
+  shuffleOptions?: boolean;
+  shuffleSeed?: number;
 }
 
 export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
@@ -18,6 +21,8 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
   actions,
   showAnswer,
   notePointHeadings,
+  shuffleOptions = false,
+  shuffleSeed = 0,
 }) => {
   const [localRevealed, setLocalRevealed] = useState(false);
   const [prevShowAnswer, setPrevShowAnswer] = useState(showAnswer);
@@ -30,6 +35,15 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
   }
 
   const isRevealed = showAnswer || localRevealed;
+  const isJudge = question.type === 'judge';
+  const shuffledView = useMemo(
+    () => getShuffledOptions(question, shuffleOptions, shuffleSeed),
+    [question, shuffleOptions, shuffleSeed],
+  );
+  const displayAnswerStr =
+    shuffledView.isShuffled && !isJudge
+      ? mapCanonicalKeysToDisplay(question.answer, shuffledView).join('')
+      : question.answerStr;
 
   return (
     <Card radius="xl" className="bui-cv-auto p-3.5 sm:p-4">
@@ -48,12 +62,17 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
       </p>
 
       <div className="mt-3 space-y-1.5">
-        {question.options.map((opt) => {
-          const isCorrect = question.answer.includes(opt.key);
+        {shuffledView.options.map((opt) => {
+          const isCorrect = question.answer.includes(opt.canonicalKey);
           const highlighted = isRevealed && isCorrect;
+          const showOrigTag =
+            isRevealed &&
+            shuffledView.isShuffled &&
+            !isJudge &&
+            opt.displayKey !== opt.canonicalKey;
           return (
             <div
-              key={opt.key}
+              key={opt.canonicalKey}
               className={cn(
                 'flex items-start gap-2.5 rounded-xl border px-3 py-2 text-[13px] leading-relaxed transition-colors duration-150',
                 highlighted
@@ -69,9 +88,14 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
                     : 'bg-zinc-200/80 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
                 )}
               >
-                {opt.key}
+                {opt.displayKey}
               </span>
               <span className="min-w-0 flex-1">{opt.text}</span>
+              {showOrigTag && (
+                <span className="bui-mono mt-0.5 shrink-0 rounded border border-zinc-200/80 bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-400">
+                  原 {opt.canonicalKey}
+                </span>
+              )}
               {highlighted && (
                 <CheckCircle2
                   aria-hidden="true"
@@ -100,7 +124,12 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
-                正确答案：{question.answerStr}
+                正确答案：{displayAnswerStr}
+                {shuffledView.isShuffled && !isJudge && (
+                  <span className="bui-mono ml-1 font-normal text-zinc-500 dark:text-zinc-400">
+                    （原题 {question.answerStr}）
+                  </span>
+                )}
               </span>
               {notePointHeadings?.map((heading) => (
                 <Badge key={heading} variant="subtle" size="sm">

@@ -42,6 +42,7 @@ export const STORAGE_KEYS = {
   SOUND_ENABLED: 'sizheng_v1_sound_enabled',
   DEDUPE_ENABLED: 'sizheng_v1_dedupe',
   AUTO_ADVANCE: 'sizheng_v1_auto_advance',
+  SHUFFLE_OPTIONS: 'sizheng_v1_shuffle_options',
   SECTION_CURSORS: 'sizheng_v1_section_cursors',
   SIDE_ISLAND: 'sizheng_v1_side_island',
   ZEN_MODE: 'sizheng_v1_zen_mode',
@@ -663,6 +664,18 @@ export function loadAutoAdvance(): boolean {
 
 export function saveAutoAdvance(enabled: boolean): void {
   safeSetString(STORAGE_KEYS.AUTO_ADVANCE, enabled ? 'true' : 'false');
+}
+
+export function loadShuffleOptions(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.SHUFFLE_OPTIONS) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveShuffleOptions(enabled: boolean): void {
+  safeSetString(STORAGE_KEYS.SHUFFLE_OPTIONS, enabled ? 'true' : 'false');
 }
 
 export function loadSectionCursors(): Record<string, string> {

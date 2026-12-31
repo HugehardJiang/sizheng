@@ -27,6 +27,7 @@ import type {
   WrongBookMode,
 } from '../types';
 import { resolveExcludedSectionSet, shuffleArray } from '../utils/examGenerator';
+import { createShuffleSeed } from '../utils/optionShuffle';
 import { computeWeakSections, getMatchedNotePoints } from '../utils/questionUtils';
 import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/storage';
 import type { GradedState } from './practice/PracticeFeedback';
@@ -57,6 +58,8 @@ interface ReviewModuleProps {
   soundEnabled: boolean;
   autoAdvance: boolean;
   onToggleAutoAdvance: () => void;
+  shuffleOptions?: boolean;
+  onToggleShuffleOptions?: () => void;
   onCelebrate: () => void;
   onRecordAnswer: (
     questionId: string,
@@ -102,6 +105,8 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     soundEnabled,
     autoAdvance,
     onToggleAutoAdvance,
+    shuffleOptions = false,
+    onToggleShuffleOptions,
     onCelebrate,
     onRecordAnswer,
     onTelemetryAnswer,
@@ -124,6 +129,14 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     const [bookmarkShowAnswers, setBookmarkShowAnswers] = useState(true);
     const [wrongShowAnswers, setWrongShowAnswers] = useState(true);
     const [multiScope, setMultiScope] = useState<MultiScope>('all');
+    const [reviewShuffleSeed, setReviewShuffleSeed] = useState<number>(() => createShuffleSeed());
+
+    const handleToggleReviewShuffleOptions = () => {
+      if (!shuffleOptions) {
+        setReviewShuffleSeed(createShuffleSeed());
+      }
+      onToggleShuffleOptions?.();
+    };
 
     const excludedSectionSet = useMemo(
       () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
@@ -337,6 +350,8 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
             soundEnabled={soundEnabled}
             autoAdvance={autoAdvance}
             onToggleAutoAdvance={onToggleAutoAdvance}
+            shuffleOptions={shuffleOptions}
+            onToggleShuffleOptions={onToggleShuffleOptions}
             onCelebrate={onCelebrate}
             onRecordAnswer={onRecordAnswer}
             onTelemetryAnswer={onTelemetryAnswer}
@@ -581,6 +596,20 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         <span>{wrongShowAnswers ? '隐藏自测' : '答案直显'}</span>
                       </Button>
 
+                      {onToggleShuffleOptions && (
+                        <Button
+                          variant={shuffleOptions ? 'default' : 'outline'}
+                          size="sm"
+                          aria-pressed={shuffleOptions}
+                          title="开启后：单选/多选选项随机排序，防止靠位置记忆"
+                          onClick={handleToggleReviewShuffleOptions}
+                          className="gap-1.5"
+                        >
+                          <Shuffle aria-hidden="true" className="size-3.5" />
+                          <span>选项乱序</span>
+                        </Button>
+                      )}
+
                       {dueEbbinghaus.length > 0 && (
                         <Button
                           variant="outline"
@@ -734,6 +763,8 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                             question={q}
                             showAnswer={wrongShowAnswers}
                             notePointHeadings={getNoteHeadings(q)}
+                            shuffleOptions={shuffleOptions}
+                            shuffleSeed={reviewShuffleSeed}
                             badges={
                               <>
                                 <Badge variant="subtle" size="sm">
@@ -824,6 +855,8 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                           question={q}
                           showAnswer={wrongShowAnswers}
                           notePointHeadings={getNoteHeadings(q)}
+                          shuffleOptions={shuffleOptions}
+                          shuffleSeed={reviewShuffleSeed}
                           badges={
                             <>
                               <Badge variant="subtle" size="sm">
@@ -1092,6 +1125,20 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         <span>{bookmarkShowAnswers ? '隐藏自测' : '答案直显'}</span>
                       </Button>
 
+                      {onToggleShuffleOptions && (
+                        <Button
+                          variant={shuffleOptions ? 'default' : 'outline'}
+                          size="sm"
+                          aria-pressed={shuffleOptions}
+                          title="开启后：单选/多选选项随机排序，防止靠位置记忆"
+                          onClick={handleToggleReviewShuffleOptions}
+                          className="gap-1.5"
+                        >
+                          <Shuffle aria-hidden="true" className="size-3.5" />
+                          <span>选项乱序</span>
+                        </Button>
+                      )}
+
                       <Button
                         size="sm"
                         disabled={filteredBookmarkedQuestions.length === 0}
@@ -1190,6 +1237,8 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         question={q}
                         showAnswer={bookmarkShowAnswers}
                         notePointHeadings={getNoteHeadings(q)}
+                        shuffleOptions={shuffleOptions}
+                        shuffleSeed={reviewShuffleSeed}
                         badges={
                           <>
                             <Badge variant="subtle" size="sm">

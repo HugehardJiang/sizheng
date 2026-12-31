@@ -126,6 +126,8 @@ interface StudyModuleProps {
   soundEnabled: boolean;
   autoAdvance: boolean;
   onToggleAutoAdvance: () => void;
+  shuffleOptions?: boolean;
+  onToggleShuffleOptions?: () => void;
   sectionCursors: Record<string, string>;
   onUpdateSectionCursor: (sectionId: string, questionId: string) => void;
   onCycleDailyGoal: () => void;
@@ -194,6 +196,8 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
     soundEnabled,
     autoAdvance,
     onToggleAutoAdvance,
+    shuffleOptions = false,
+    onToggleShuffleOptions,
     sectionCursors,
     onUpdateSectionCursor,
     onCycleDailyGoal,
@@ -522,6 +526,8 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
               soundEnabled={soundEnabled}
               autoAdvance={autoAdvance}
               onToggleAutoAdvance={onToggleAutoAdvance}
+              shuffleOptions={shuffleOptions && !tourActive}
+              onToggleShuffleOptions={onToggleShuffleOptions}
               onJumpToNote={handleJumpToNote}
               onCelebrate={onCelebrate}
               onRecordAnswer={onRecordAnswer}
@@ -832,6 +838,8 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                     soundEnabled={soundEnabled}
                     autoAdvance={autoAdvance && !tourActive}
                     onToggleAutoAdvance={onToggleAutoAdvance}
+                    shuffleOptions={shuffleOptions && !tourActive}
+                    onToggleShuffleOptions={onToggleShuffleOptions}
                     initialQuestionId={initialQuestionId}
                     onIndexChange={(qid) => {
                       if (!tourActive) onUpdateSectionCursor(currentInfo.section.id, qid);

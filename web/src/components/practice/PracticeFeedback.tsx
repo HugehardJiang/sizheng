@@ -25,6 +25,7 @@ import type {
 } from '../../types';
 import { gradeMultipleChoice } from '../../utils/examGenerator';
 import { parseClozeSegments } from '../../utils/notesLoader';
+import { type ShuffledOptionsResult, mapCanonicalKeysToDisplay } from '../../utils/optionShuffle';
 import { getMatchedNotePoints } from '../../utils/questionUtils';
 import { Badge, Button, InlineAlert } from '../bui';
 
@@ -40,6 +41,7 @@ export interface GradedState {
 interface PracticeFeedbackProps {
   question: Question;
   graded: GradedState;
+  shuffledView?: ShuffledOptionsResult;
   sectionNote: SectionNote | undefined;
   telemetryStat?: QuestionTelemetryStat;
   userVote?: QuestionVote | null;
@@ -64,6 +66,7 @@ const VALUE_REASON_LABELS: Record<QuestionValueReason, string> = {
 export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
   question,
   graded,
+  shuffledView,
   sectionNote,
   telemetryStat,
   userVote = null,
@@ -80,8 +83,20 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
 
   const isJudge = question.type === 'judge';
   const isInstant = question.type === 'single' || isJudge;
+  const isShuffled = Boolean(shuffledView?.isShuffled && !isJudge);
   const multiResult =
     question.type === 'multiple' ? gradeMultipleChoice(graded.selected, question.answer) : null;
+
+  const activeOptions = useMemo(
+    () =>
+      shuffledView?.options ??
+      question.options.map((o) => ({
+        canonicalKey: o.key,
+        displayKey: o.key,
+        text: o.text,
+      })),
+    [shuffledView, question.options],
+  );
 
   const optionTextByKey = useMemo(
     () => new Map(question.options.map((o) => [o.key, o.text])),
@@ -93,9 +108,38 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
     return getMatchedNotePoints(question, sectionNote);
   }, [question, sectionNote]);
 
+  const displayAnswerStr =
+    shuffledView && !isJudge
+      ? mapCanonicalKeysToDisplay(question.answer, shuffledView).join('')
+      : question.answerStr;
+
+  const missingDisplayKeys = multiResult
+    ? shuffledView
+      ? mapCanonicalKeysToDisplay(multiResult.missingKeys, shuffledView)
+      : multiResult.missingKeys
+    : [];
+  const wrongDisplayKeys = multiResult
+    ? shuffledView
+      ? mapCanonicalKeysToDisplay(multiResult.wrongKeys, shuffledView)
+      : multiResult.wrongKeys
+    : [];
+
+  const formatOptionList = (canonicalKeys: readonly string[]) => {
+    const orderByCanonical = new Map<string, number>();
+    activeOptions.forEach((opt, idx) => orderByCanonical.set(opt.canonicalKey, idx));
+    const sorted = [...canonicalKeys].sort(
+      (a, b) =>
+        (orderByCanonical.get(a) ?? Number.MAX_SAFE_INTEGER) -
+        (orderByCanonical.get(b) ?? Number.MAX_SAFE_INTEGER),
+    );
+    return sorted
+      .map((k) => `${shuffledView?.canonicalToDisplay[k] ?? k}.${optionTextByKey.get(k) ?? ''}`)
+      .join('；');
+  };
+
   const formatSelectedDisplay = (keys: string[]) => {
     if (isJudge) return keys[0] === 'T' ? '对' : keys[0] === 'F' ? '错' : keys.join('');
-    return keys.join('');
+    return (shuffledView ? mapCanonicalKeysToDisplay(keys, shuffledView) : keys).join('');
   };
 
   const tone = graded.isCorrect
@@ -109,10 +153,10 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
     : isInstant
       ? '回答错误'
       : multiResult?.status === 'missed'
-        ? `漏选（少选 ${multiResult.missingKeys.join('、')}）`
+        ? `漏选（少选 ${missingDisplayKeys.join('、')}）`
         : multiResult?.status === 'missed_and_wrong'
-          ? `错选 ${multiResult.wrongKeys.join('、')} 且漏选 ${multiResult.missingKeys.join('、')}`
-          : `错选（多选 ${multiResult?.wrongKeys.join('、')}）`;
+          ? `错选 ${wrongDisplayKeys.join('、')} 且漏选 ${missingDisplayKeys.join('、')}`
+          : `错选（多选 ${wrongDisplayKeys.join('、')}）`;
 
   const targetPointId = relevantPoints[0]?.id;
 
@@ -138,7 +182,12 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
           </div>
           <div className="flex items-center gap-2 text-xs font-medium">
             <Badge variant="outline" size="sm">
-              参考答案 <span className="bui-mono ml-1 font-semibold">{question.answerStr}</span>
+              参考答案 <span className="bui-mono ml-1 font-semibold">{displayAnswerStr}</span>
+              {isShuffled && (
+                <span className="bui-mono ml-1 font-normal text-zinc-500 dark:text-zinc-400">
+                  （原题 {question.answerStr}）
+                </span>
+              )}
             </Badge>
             <span className="text-zinc-500 dark:text-zinc-400">
               已选{' '}
@@ -205,17 +254,13 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
                 <span className="font-semibold text-orange-700 dark:text-orange-300">
                   漏选应选：
                 </span>
-                {multiResult.missingKeys
-                  .map((k) => `${k}.${optionTextByKey.get(k) ?? ''}`)
-                  .join('；')}
+                {formatOptionList(multiResult.missingKeys)}
               </p>
             )}
             {multiResult.wrongKeys.length > 0 && (
               <p>
                 <span className="font-semibold text-rose-700 dark:text-rose-300">误选排除：</span>
-                {multiResult.wrongKeys
-                  .map((k) => `${k}.${optionTextByKey.get(k) ?? ''}`)
-                  .join('；')}
+                {formatOptionList(multiResult.wrongKeys)}
               </p>
             )}
           </div>
@@ -223,9 +268,16 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
 
         {question.explanation && (
           <div className="rounded-xl border border-zinc-200/80 bg-white/75 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-            <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              <Lightbulb aria-hidden="true" className="size-3.5 text-amber-500" />
-              <span>题目解析</span>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+              <div className="flex items-center gap-1.5">
+                <Lightbulb aria-hidden="true" className="size-3.5 text-amber-500" />
+                <span>题目解析</span>
+              </div>
+              {isShuffled && (
+                <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
+                  解析字母对应原题「原X」
+                </span>
+              )}
             </div>
             <p className="text-[13px] leading-6 text-zinc-700 dark:text-zinc-300">
               {question.explanation}
@@ -301,34 +353,51 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
               </div>
             </div>
 
-            {telemetryStat.topTrap && (
-              <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                {telemetryStat.topTrap.kind === 'missed'
-                  ? `高频漏选：选项 ${telemetryStat.topTrap.key}（${telemetryStat.topTrap.pct}% 同学漏选）`
-                  : `最易误选：选项 ${
-                      isJudge
-                        ? telemetryStat.topTrap.key === 'T'
-                          ? '对'
-                          : '错'
-                        : telemetryStat.topTrap.key
-                    }（${telemetryStat.topTrap.pct}% 同学误选）`}
-              </p>
-            )}
+            {telemetryStat.topTrap && (() => {
+              const rawTrapKey = telemetryStat.topTrap.key;
+              const dispTrapKey = isJudge
+                ? rawTrapKey === 'T'
+                  ? '对'
+                  : '错'
+                : (shuffledView?.canonicalToDisplay[rawTrapKey] ?? rawTrapKey);
+              const trapText =
+                isShuffled && dispTrapKey !== rawTrapKey
+                  ? `${dispTrapKey}（原 ${rawTrapKey}）`
+                  : dispTrapKey;
+              return (
+                <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  {telemetryStat.topTrap.kind === 'missed'
+                    ? `高频漏选：选项 ${trapText}（${telemetryStat.topTrap.pct}% 同学漏选）`
+                    : `最易误选：选项 ${trapText}（${telemetryStat.topTrap.pct}% 同学误选）`}
+                </p>
+              );
+            })()}
 
             <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
-              {question.options.map((opt) => {
-                const pct = telemetryStat.optionDist[opt.key] ?? 0;
-                const isAnsOpt = question.answer.includes(opt.key);
-                const optLabel = isJudge ? (opt.key === 'T' ? '对' : '错') : opt.key;
+              {activeOptions.map((opt) => {
+                const pct = telemetryStat.optionDist[opt.canonicalKey] ?? 0;
+                const isAnsOpt = question.answer.includes(opt.canonicalKey);
+                const optLabel = isJudge
+                  ? opt.canonicalKey === 'T'
+                    ? '对'
+                    : '错'
+                  : opt.displayKey;
+                const showOrig = isShuffled && opt.displayKey !== opt.canonicalKey;
                 return (
-                  <div key={opt.key} className="space-y-0.5 text-[11px] tabular-nums">
+                  <div key={opt.canonicalKey} className="space-y-0.5 text-[11px] tabular-nums">
                     <div className="flex items-center justify-between text-zinc-600 dark:text-zinc-400">
                       <span
-                        className={
-                          isAnsOpt ? 'font-semibold text-emerald-700 dark:text-emerald-400' : ''
-                        }
+                        className={cn(
+                          'inline-flex items-center gap-1',
+                          isAnsOpt && 'font-semibold text-emerald-700 dark:text-emerald-400',
+                        )}
                       >
-                        {optLabel}
+                        <span>{optLabel}</span>
+                        {showOrig && (
+                          <span className="bui-mono text-[10px] font-normal text-zinc-400 dark:text-zinc-500">
+                            原{opt.canonicalKey}
+                          </span>
+                        )}
                       </span>
                       <span>{pct}%</span>
                     </div>

@@ -61,6 +61,8 @@ interface VaultModuleProps {
   soundEnabled: boolean;
   autoAdvance: boolean;
   onToggleAutoAdvance: () => void;
+  shuffleOptions?: boolean;
+  onToggleShuffleOptions?: () => void;
   onCelebrate: () => void;
   onRecordAnswer: (
     questionId: string,
@@ -166,6 +168,8 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
     soundEnabled,
     autoAdvance,
     onToggleAutoAdvance,
+    shuffleOptions = false,
+    onToggleShuffleOptions,
     onCelebrate,
     onRecordAnswer,
     onTelemetryAnswer,
@@ -489,6 +493,8 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
             soundEnabled={soundEnabled}
             autoAdvance={autoAdvance}
             onToggleAutoAdvance={onToggleAutoAdvance}
+            shuffleOptions={shuffleOptions}
+            onToggleShuffleOptions={onToggleShuffleOptions}
             onCelebrate={onCelebrate}
             onRecordAnswer={onRecordAnswer}
             onTelemetryAnswer={onTelemetryAnswer}

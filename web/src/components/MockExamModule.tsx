@@ -30,6 +30,7 @@ import {
   isSingleCorrect,
   resolveExcludedSectionSet,
 } from '../utils/examGenerator';
+import { createShuffleSeed, getShuffledOptions } from '../utils/optionShuffle';
 import { playMilestoneSound, playSoftClick } from '../utils/sound';
 import {
   type CustomMockSpec,
@@ -65,6 +66,8 @@ interface MockExamModuleProps {
   records: Record<string, QuestionRecord>;
   examHistory: MockExamRecord[];
   soundEnabled: boolean;
+  shuffleOptions?: boolean;
+  onToggleShuffleOptions?: () => void;
   onCelebrate: () => void;
   onFinishExam: (record: MockExamRecord) => void;
   onTelemetryAnswers?: (items: TelemetryAnswerMeta[]) => void;
@@ -89,6 +92,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     records,
     examHistory,
     soundEnabled,
+    shuffleOptions = false,
+    onToggleShuffleOptions,
     onCelebrate,
     onFinishExam,
     onTelemetryAnswers,
@@ -205,6 +210,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     const closeSheetDrawer = useCallback(() => setSheetDrawerOpen(false), []);
     const [activeReport, setActiveReport] = useState<MockExamRecord | null>(null);
     const [reportQuestions, setReportQuestions] = useState<Question[]>([]);
+    const [examShuffleSeed, setExamShuffleSeed] = useState<number>(() => createShuffleSeed());
 
     const questionMap = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -519,6 +525,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       activeStartedAtMsRef.current = 0;
       finalizedRef.current = false;
       examDeadlineMsRef.current = Date.now() + durationLimitSec * 1000;
+      setExamShuffleSeed(createShuffleSeed());
       setExamComposition(generated.composition ?? null);
       setExamQuestions(generated.questions);
       setAnswers({});
@@ -530,6 +537,11 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     };
 
     const currentQ = examQuestions[currentIndex];
+    const currentShuffled = useMemo(
+      () =>
+        currentQ ? getShuffledOptions(currentQ, shuffleOptions, examShuffleSeed) : null,
+      [currentQ, shuffleOptions, examShuffleSeed],
+    );
 
     const selectOption = useCallback(
       (key: string) => {
@@ -558,11 +570,18 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+        let optionIdx: number | undefined;
         if (['1', '2', '3', '4', '5'].includes(e.key)) {
-          const opt = currentQ.options[Number(e.key) - 1];
+          optionIdx = Number(e.key) - 1;
+        } else {
+          const letterIdx = ['a', 'b', 'c', 'd', 'e'].indexOf(e.key.toLowerCase());
+          if (letterIdx >= 0) optionIdx = letterIdx;
+        }
+        if (optionIdx !== undefined) {
+          const opt = currentShuffled?.options[optionIdx];
           if (opt) {
             e.preventDefault();
-            selectOption(opt.key);
+            selectOption(opt.canonicalKey);
           }
           return;
         }
@@ -583,7 +602,15 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       };
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    }, [phase, confirmSubmitOpen, currentQ, currentIndex, examQuestions.length, selectOption]);
+    }, [
+      phase,
+      confirmSubmitOpen,
+      currentQ,
+      currentShuffled,
+      currentIndex,
+      examQuestions.length,
+      selectOption,
+    ]);
 
     const openHistoryReport = (rec: MockExamRecord) => {
       const qs = rec.items
@@ -607,6 +634,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           examSource={effectiveExamSource}
           sourceOptions={sourceOptions}
           priorityMode={priorityMode}
+          shuffleOptions={shuffleOptions}
           chapters={chapters}
           excludedChapterIds={[]}
           excludedSectionIds={effectiveExcludedSectionIds}
@@ -633,6 +661,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           examHistory={examHistory}
           onChangeSource={setExamSource}
           onTogglePriorityMode={handleTogglePriorityMode}
+          onToggleShuffleOptions={onToggleShuffleOptions}
           onChangeCustomSpec={handleChangeCustomSpec}
           onResetCustomSpec={handleResetCustomSpec}
           onToggleExcludeChapter={onToggleExcludeChapter}
@@ -764,13 +793,13 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
                 </h3>
 
                 <div className="mt-5 space-y-2.5">
-                  {currentQ.options.map((opt) => {
-                    const selected = curSelected.includes(opt.key);
+                  {(currentShuffled?.options ?? []).map((opt) => {
+                    const selected = curSelected.includes(opt.canonicalKey);
                     return (
                       <button
-                        key={opt.key}
+                        key={opt.canonicalKey}
                         type="button"
-                        onClick={() => selectOption(opt.key)}
+                        onClick={() => selectOption(opt.canonicalKey)}
                         aria-pressed={selected}
                         className={cn(
                           'flex min-h-[48px] w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:px-4 sm:py-3',
@@ -788,7 +817,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
                               : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300',
                           )}
                         >
-                          {opt.key}
+                          {opt.displayKey}
                         </span>
                         <span className="bui-reading-option text-sm leading-relaxed text-zinc-800 dark:text-zinc-200">
                           {opt.text}
@@ -811,7 +840,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
                 </Button>
 
                 <span className="hidden text-[11px] text-zinc-400 sm:inline dark:text-zinc-500">
-                  1–5 选择 · ←/→ 切题 · F 标疑难
+                  1–5 / A–E 选择 · ←/→ 切题 · F 标疑难
                 </span>
 
                 {currentIndex < examQuestions.length - 1 ? (

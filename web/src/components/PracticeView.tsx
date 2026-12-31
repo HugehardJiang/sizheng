@@ -27,6 +27,11 @@ import {
   gradeMultipleChoice,
   isSingleCorrect,
 } from '../utils/examGenerator';
+import {
+  createShuffleSeed,
+  getShuffledOptions,
+  mapCanonicalKeysToDisplay,
+} from '../utils/optionShuffle';
 import { playCorrectSound, playMilestoneSound, playWrongSound } from '../utils/sound';
 import { Badge, Button, Card, EmptyState, RollingNumber, StatusPill, SwitchPill } from './bui';
 import { type GradedState, PracticeFeedback } from './practice/PracticeFeedback';
@@ -51,6 +56,8 @@ interface PracticeViewProps {
   soundEnabled?: boolean;
   autoAdvance?: boolean;
   onToggleAutoAdvance?: () => void;
+  shuffleOptions?: boolean;
+  onToggleShuffleOptions?: () => void;
   initialQuestionId?: string;
   onIndexChange?: (questionId: string) => void;
   onCelebrate?: () => void;
@@ -137,6 +144,8 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
   soundEnabled = true,
   autoAdvance = false,
   onToggleAutoAdvance,
+  shuffleOptions = false,
+  onToggleShuffleOptions,
   initialQuestionId,
   onIndexChange,
   onCelebrate,
@@ -161,12 +170,19 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
   const [finished, setFinished] = useState(false);
   const [combo, setCombo] = useState(0);
   const [floatBadge, setFloatBadge] = useState<{ id: number; text: string } | null>(null);
+  const [shuffleSeed, setShuffleSeed] = useState<number>(() => createShuffleSeed());
 
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const autoAdvanceSwitchId = useId();
+  const shuffleOptionsSwitchId = useId();
 
   const currentQuestion = questions[currentIndex];
   const currentGraded = currentQuestion ? gradedMap[currentQuestion.id] : undefined;
+  const shuffledView = useMemo(
+    () =>
+      currentQuestion ? getShuffledOptions(currentQuestion, shuffleOptions, shuffleSeed) : null,
+    [currentQuestion, shuffleOptions, shuffleSeed],
+  );
   const draftMulti = useMemo(
     () => (currentQuestion ? (draftMultiById[currentQuestion.id] ?? []) : []),
     [currentQuestion, draftMultiById],
@@ -403,13 +419,13 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
       }
 
       if (optionIdx !== undefined) {
-        const opt = currentQuestion.options[optionIdx];
+        const opt = shuffledView?.options[optionIdx];
         if (!opt || currentGraded) return;
         e.preventDefault();
         if (currentQuestion.type === 'multiple') {
-          toggleMultiOption(opt.key);
+          toggleMultiOption(opt.canonicalKey);
         } else {
-          submitInstant(opt.key);
+          submitInstant(opt.canonicalKey);
         }
         return;
       }
@@ -451,6 +467,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
   }, [
     finished,
     currentQuestion,
+    shuffledView,
     currentGraded,
     draftMulti.length,
     currentIndex,
@@ -489,6 +506,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
           setDraftMultiById({});
           setCombo(0);
           setCurrentIndex(0);
+          setShuffleSeed(createShuffleSeed());
         }}
         onNextSection={onNextSection}
         nextSectionLabel={nextSectionLabel}
@@ -554,6 +572,26 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
               >
                 {floatBadge.text}
               </span>
+            )}
+
+            {onToggleShuffleOptions && (
+              <div
+                title="开启后：单选/多选选项随机排序，防止靠位置记忆（判断题和含“以上都是”项自动保持逻辑顺序）"
+                className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 dark:border-zinc-800 dark:bg-zinc-900"
+              >
+                <label
+                  htmlFor={shuffleOptionsSwitchId}
+                  className="cursor-pointer select-none whitespace-nowrap text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                >
+                  选项乱序
+                </label>
+                <SwitchPill
+                  id={shuffleOptionsSwitchId}
+                  size="sm"
+                  checked={shuffleOptions}
+                  onCheckedChange={() => onToggleShuffleOptions()}
+                />
+              </div>
             )}
 
             {onToggleAutoAdvance && (
@@ -715,11 +753,16 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
           {/* Options */}
           <div data-tour="practice-options" className="mt-5">
             <div className="space-y-2.5">
-              {currentQuestion.options.map((opt, optIdx) => {
+              {(shuffledView?.options ?? []).map((opt, optIdx) => {
                 const isSelected = currentGraded
-                  ? currentGraded.selected.includes(opt.key)
-                  : draftMulti.includes(opt.key);
-                const isAnswer = currentQuestion.answer.includes(opt.key);
+                  ? currentGraded.selected.includes(opt.canonicalKey)
+                  : draftMulti.includes(opt.canonicalKey);
+                const isAnswer = currentQuestion.answer.includes(opt.canonicalKey);
+                const showOrigTag =
+                  Boolean(currentGraded) &&
+                  Boolean(shuffledView?.isShuffled) &&
+                  !isJudge &&
+                  opt.displayKey !== opt.canonicalKey;
 
                 let cardCls =
                   'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50/90 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-zinc-700 dark:hover:bg-zinc-900/70';
@@ -771,16 +814,18 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
                   }
                 }
 
-                const badgeLabel = isJudge ? (opt.key === 'T' ? '对' : '错') : opt.key;
-                const shortcutHint = isJudge ? `${optIdx + 1}` : `${opt.key}/${optIdx + 1}`;
+                const badgeLabel = isJudge ? (opt.canonicalKey === 'T' ? '对' : '错') : opt.displayKey;
+                const shortcutHint = isJudge ? `${optIdx + 1}` : `${opt.displayKey}/${optIdx + 1}`;
 
                 return (
                   <button
-                    key={opt.key}
+                    key={opt.canonicalKey}
                     type="button"
                     disabled={Boolean(currentGraded)}
                     onClick={() =>
-                      isInstant ? submitInstant(opt.key) : toggleMultiOption(opt.key)
+                      isInstant
+                        ? submitInstant(opt.canonicalKey)
+                        : toggleMultiOption(opt.canonicalKey)
                     }
                     className={cn(
                       'group relative flex min-h-[50px] w-full touch-manipulation items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:min-h-[48px] sm:px-4 sm:py-3',
@@ -802,6 +847,11 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
+                      {showOrigTag && (
+                        <span className="bui-mono rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-400">
+                          原 {opt.canonicalKey}
+                        </span>
+                      )}
                       {statusTag}
                       {!currentGraded && (
                         <kbd className="hidden rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-zinc-400 sm:inline-block dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-500">
@@ -818,7 +868,13 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
             {!isInstant && !currentGraded && (
               <div className="mt-4 hidden items-center justify-between sm:flex">
                 <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                  已选：{draftMulti.length > 0 ? draftMulti.join('、') : '请选择'}
+                  已选：
+                  {draftMulti.length > 0
+                    ? (shuffledView
+                        ? mapCanonicalKeysToDisplay(draftMulti, shuffledView)
+                        : draftMulti
+                      ).join('、')
+                    : '请选择'}
                 </span>
                 <Button
                   variant="default"
@@ -839,6 +895,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
                 key={currentQuestion.id}
                 question={currentQuestion}
                 graded={currentGraded}
+                shuffledView={shuffledView ?? undefined}
                 sectionNote={sectionNote}
                 telemetryStat={telemetryMap?.[currentQuestion.id]}
                 userVote={questionVotes?.[currentQuestion.id] ?? null}

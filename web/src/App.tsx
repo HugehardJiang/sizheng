@@ -132,6 +132,7 @@ import {
   isDueForEbbinghaus,
   loadActiveCourse,
   loadAutoAdvance,
+  loadShuffleOptions,
   loadCommunityPromptSeen,
   loadCustomNotes,
   loadDailyStats,
@@ -152,6 +153,7 @@ import {
   recordDailyActivity,
   saveActiveCourse,
   saveAutoAdvance,
+  saveShuffleOptions,
   saveCommunityPromptSeen,
   saveCustomNotes,
   saveDailyStats,
@@ -264,6 +266,7 @@ function AppShell() {
   // Global preferences
   const [dedupeEnabled, setDedupeEnabled] = useState<boolean>(() => loadDedupeEnabled());
   const [autoAdvance, setAutoAdvance] = useState<boolean>(() => loadAutoAdvance());
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(() => loadShuffleOptions());
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadSoundEnabled());
 
@@ -716,6 +719,9 @@ function AppShell() {
         case STORAGE_KEYS.AUTO_ADVANCE:
           setAutoAdvance(loadAutoAdvance());
           break;
+        case STORAGE_KEYS.SHUFFLE_OPTIONS:
+          setShuffleOptions(loadShuffleOptions());
+          break;
         case STORAGE_KEYS.SECTION_CURSORS:
           setSectionCursors(loadSectionCursors());
           break;
@@ -974,6 +980,15 @@ function AppShell() {
       const next = !prev;
       saveAutoAdvance(next);
       notify(next ? '已开启单选/判断答对自动切下一题' : '已关闭自动连刷');
+      return next;
+    });
+  }, [notify]);
+
+  const handleToggleShuffleOptions = useCallback(() => {
+    setShuffleOptions((prev) => {
+      const next = !prev;
+      saveShuffleOptions(next);
+      notify(next ? '已开启选项随机排序（防位置记忆）' : '已恢复题目默认选项顺序');
       return next;
     });
   }, [notify]);
@@ -2419,6 +2434,8 @@ function AppShell() {
                   soundEnabled={soundEnabled}
                   autoAdvance={autoAdvance}
                   onToggleAutoAdvance={handleToggleAutoAdvance}
+                  shuffleOptions={shuffleOptions}
+                  onToggleShuffleOptions={handleToggleShuffleOptions}
                   onCelebrate={triggerCelebrate}
                   onRecordAnswer={handleRecordAnswer}
                   onTelemetryAnswer={handleTelemetryAnswer}
@@ -2457,6 +2474,8 @@ function AppShell() {
                     soundEnabled={soundEnabled}
                     autoAdvance={autoAdvance}
                     onToggleAutoAdvance={handleToggleAutoAdvance}
+                    shuffleOptions={shuffleOptions}
+                    onToggleShuffleOptions={handleToggleShuffleOptions}
                     sectionCursors={sectionCursors}
                     onUpdateSectionCursor={handleUpdateSectionCursor}
                     onCycleDailyGoal={handleCycleDailyGoal}
@@ -2507,6 +2526,8 @@ function AppShell() {
                     onFinishExam={handleFinishExam}
                     onTelemetryAnswers={handleTelemetryExamAnswers}
                     onExamActiveChange={setMockExamRunning}
+                    shuffleOptions={shuffleOptions}
+                    onToggleShuffleOptions={handleToggleShuffleOptions}
                     excludedChapterIds={[]}
                     excludedSectionIds={effectiveExcludedSectionIds}
                     onToggleExcludeChapter={handleToggleExcludeChapter}
@@ -2530,6 +2551,8 @@ function AppShell() {
                     soundEnabled={soundEnabled}
                     autoAdvance={autoAdvance}
                     onToggleAutoAdvance={handleToggleAutoAdvance}
+                    shuffleOptions={shuffleOptions}
+                    onToggleShuffleOptions={handleToggleShuffleOptions}
                     onCelebrate={triggerCelebrate}
                     onRecordAnswer={handleRecordAnswer}
                     onTelemetryAnswer={handleTelemetryAnswer}
@@ -2557,6 +2580,8 @@ function AppShell() {
                     soundEnabled={soundEnabled}
                     autoAdvance={autoAdvance}
                     onToggleAutoAdvance={handleToggleAutoAdvance}
+                    shuffleOptions={shuffleOptions}
+                    onToggleShuffleOptions={handleToggleShuffleOptions}
                     onCelebrate={triggerCelebrate}
                     onRecordAnswer={handleRecordAnswer}
                     onTelemetryAnswer={handleTelemetryAnswer}
