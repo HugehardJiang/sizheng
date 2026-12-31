@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -271,16 +274,78 @@ func TestMySQLAndRedisFullStackIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("init src sqlite: %v", err)
 	}
-	srcUser, _ := srcApp.Auth.CreateUserCLI(ctx, "mig_"+time.Now().Format("150405"), "Password123", "Mig", "", "user")
+	srcUser, err := srcApp.Auth.CreateUserCLI(ctx, "mig_"+time.Now().Format("150405"), "Password123", "Mig", "", "user")
+	if err != nil {
+		t.Fatalf("create src sqlite user: %v", err)
+	}
+	// Create a session row in SQLite to verify migration skips sessions by default.
+	if _, _, err := srcApp.Auth.Login(ctx, srcUser.Username, "Password123", "ci-test", "127.0.0.1"); err != nil {
+		t.Fatalf("login src sqlite user: %v", err)
+	}
 	_, _ = srcApp.Sync.Delta.SyncDelta(ctx, srcUser.ID, syncsvc.DeltaRequest{
 		Records: []syncsvc.DeltaRecord{{CourseID: "mayuan", QuestionID: "mayuan:q-mig-1", Attempts: 2, CorrectCount: 2, LastAttemptAt: 1735000000000, LastResult: "correct"}},
 	})
 	_ = srcApp.Close(ctx)
 
-	var migOut bytes.Buffer
-	if err := MigrateSQLiteToMySQL(ctx, srcSQLite, mysqlDSN, &migOut); err != nil {
-		t.Fatalf("MigrateSQLiteToMySQL failed: %v\n%s", err, migOut.String())
+	// 7a. Non-empty target MySQL DB must be rejected loudly (prevents PK collision / account mix-up).
+	var rejOut bytes.Buffer
+	if err := MigrateSQLiteToMySQL(ctx, srcSQLite, mysqlDSN, &rejOut); err == nil || !strings.Contains(err.Error(), "非空") {
+		t.Fatalf("expected non-empty MySQL rejection error, got err=%v out=%s", err, rejOut.String())
 	}
+
+	// 7b. Migration into a fresh empty MySQL DB succeeds and skips sessions.
+	emptyDSN := createEmptyMySQLSiblingDB(t, ctx, mysqlDSN)
+	var migOut bytes.Buffer
+	if err := MigrateSQLiteToMySQL(ctx, srcSQLite, emptyDSN, &migOut); err != nil {
+		t.Fatalf("MigrateSQLiteToMySQL into empty DB failed: %v\n%s", err, migOut.String())
+	}
+	if !strings.Contains(migOut.String(), "[SKIP] sessions") {
+		t.Fatalf("expected sessions skip log in migration output:\n%s", migOut.String())
+	}
+	migDB, err := sql.Open("mysql", emptyDSN)
+	if err != nil {
+		t.Fatalf("open migrated mysql db: %v", err)
+	}
+	defer func() { _ = migDB.Close() }()
+	var migratedUsers, migratedSessions int
+	if err := migDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id = ?`, srcUser.ID).Scan(&migratedUsers); err != nil {
+		t.Fatalf("count migrated users: %v", err)
+	}
+	if err := migDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&migratedSessions); err != nil {
+		t.Fatalf("count migrated sessions: %v", err)
+	}
+	if migratedUsers != 1 || migratedSessions != 0 {
+		t.Fatalf("unexpected migrated counts: users=%d sessions=%d", migratedUsers, migratedSessions)
+	}
+}
+
+func createEmptyMySQLSiblingDB(t *testing.T, ctx context.Context, baseDSN string) string {
+	t.Helper()
+	slash := strings.LastIndex(baseDSN, "/")
+	if slash < 0 {
+		t.Fatalf("invalid mysql DSN (missing /dbname): %s", baseDSN)
+	}
+	query := ""
+	rest := baseDSN[slash+1:]
+	if qIdx := strings.Index(rest, "?"); qIdx >= 0 {
+		query = rest[qIdx:]
+	}
+	serverDSN := baseDSN[:slash+1] + query
+	dbName := fmt.Sprintf("sizheng_mig_%d", time.Now().UnixNano())
+
+	adminDB, err := sql.Open("mysql", serverDSN)
+	if err != nil {
+		t.Fatalf("open mysql admin conn: %v", err)
+	}
+	if _, err := adminDB.ExecContext(ctx, "CREATE DATABASE `"+dbName+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"); err != nil {
+		_ = adminDB.Close()
+		t.Fatalf("create sibling mysql db %s: %v", dbName, err)
+	}
+	t.Cleanup(func() {
+		_, _ = adminDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS `"+dbName+"`")
+		_ = adminDB.Close()
+	})
+	return baseDSN[:slash+1] + dbName + query
 }
 
 func jsonNum(v int64) string {
