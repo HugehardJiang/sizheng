@@ -309,4 +309,37 @@ var mysqlMigrations = []mysqlMigration{
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		},
 	},
+	{
+		version: 4,
+		name:    "leaderboard_optin_and_stats_mysql",
+		statements: []string{
+			`CREATE TABLE IF NOT EXISTS user_leaderboard_optin (
+				user_id BIGINT NOT NULL,
+				opted_in TINYINT NOT NULL DEFAULT 0,
+				joined_at_ms BIGINT NOT NULL DEFAULT 0,
+				updated_at_ms BIGINT NOT NULL DEFAULT 0,
+				PRIMARY KEY (user_id),
+				INDEX idx_ulo_opted (opted_in, updated_at_ms),
+				CONSTRAINT fk_ulo_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+			`CREATE TABLE IF NOT EXISTS user_leaderboard_stats (
+				user_id BIGINT NOT NULL,
+				course_id VARCHAR(32) NOT NULL,
+				attempted_questions INT NOT NULL DEFAULT 0,
+				total_attempts INT NOT NULL DEFAULT 0,
+				correct_count INT NOT NULL DEFAULT 0,
+				wrong_count INT NOT NULL DEFAULT 0,
+				mastered_count INT NOT NULL DEFAULT 0,
+				mock_exam_count INT NOT NULL DEFAULT 0,
+				best_exam_score DOUBLE NOT NULL DEFAULT 0,
+				last_study_at_ms BIGINT NOT NULL DEFAULT 0,
+				updated_at_ms BIGINT NOT NULL DEFAULT 0,
+				PRIMARY KEY (user_id, course_id),
+				INDEX idx_uls_course_attempted (course_id, attempted_questions, mastered_count),
+				INDEX idx_uls_course_mastered (course_id, mastered_count, attempted_questions),
+				CONSTRAINT fk_uls_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		},
+	},
 }

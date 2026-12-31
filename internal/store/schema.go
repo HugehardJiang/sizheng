@@ -271,4 +271,34 @@ CREATE INDEX IF NOT EXISTS idx_errata_votes_user ON errata_report_votes(user_id,
 CREATE INDEX IF NOT EXISTS idx_errata_votes_report_vote ON errata_report_votes(report_id, vote);
 `,
 	},
+	{
+		version: 4,
+		name:    "leaderboard_optin_and_stats",
+		sql: `
+CREATE TABLE IF NOT EXISTS user_leaderboard_optin (
+	user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+	opted_in INTEGER NOT NULL DEFAULT 0,
+	joined_at_ms INTEGER NOT NULL DEFAULT 0,
+	updated_at_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ulo_opted ON user_leaderboard_optin(opted_in, updated_at_ms);
+
+CREATE TABLE IF NOT EXISTS user_leaderboard_stats (
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	course_id TEXT NOT NULL,
+	attempted_questions INTEGER NOT NULL DEFAULT 0,
+	total_attempts INTEGER NOT NULL DEFAULT 0,
+	correct_count INTEGER NOT NULL DEFAULT 0,
+	wrong_count INTEGER NOT NULL DEFAULT 0,
+	mastered_count INTEGER NOT NULL DEFAULT 0,
+	mock_exam_count INTEGER NOT NULL DEFAULT 0,
+	best_exam_score REAL NOT NULL DEFAULT 0,
+	last_study_at_ms INTEGER NOT NULL DEFAULT 0,
+	updated_at_ms INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (user_id, course_id)
+);
+CREATE INDEX IF NOT EXISTS idx_uls_course_attempted ON user_leaderboard_stats(course_id, attempted_questions DESC, mastered_count DESC);
+CREATE INDEX IF NOT EXISTS idx_uls_course_mastered ON user_leaderboard_stats(course_id, mastered_count DESC, attempted_questions DESC);
+`,
+	},
 }

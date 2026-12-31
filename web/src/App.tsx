@@ -88,6 +88,7 @@ import {
   QuestionErrataSection,
   useMyErrataStatus,
 } from './features/errata';
+import { LeaderboardModule } from './features/leaderboard';
 import { normalizeSeasonalTheme, type SeasonalTheme } from './features/seasonal';
 import { useConfigureFocusTools } from './hooks/useFocusTools';
 import { EASE_OUT, prefersReducedMotion } from './lib/motion';
@@ -208,7 +209,9 @@ function getInitialCourse(): KnownCourseId {
 function getInitialTab(): ActiveTab {
   if (getQueryParam('tour') === '1') return 'study';
   const param = getQueryParam('tab');
-  if (param === 'study' || param === 'mock' || param === 'review') return param;
+  if (param === 'study' || param === 'mock' || param === 'review' || param === 'leaderboard') {
+    return param;
+  }
   return 'study';
 }
 
@@ -2327,7 +2330,16 @@ function AppShell() {
                 />
               </div>
             )}
-            {!patchedBundle ? (
+            {activeTab === 'leaderboard' ? (
+              <div key="leaderboard" className="animate-page-in">
+                <LeaderboardModule
+                  activeCourse={activeCourse}
+                  onRequireAuth={() => openAuthDialog('login')}
+                  onSyncNow={() => syncState.syncNow()}
+                  syncing={syncState.status === 'syncing'}
+                />
+              </div>
+            ) : !patchedBundle ? (
               <div className="mx-auto max-w-md px-4 py-20">
                 {bundleError ? (
                   <InlineAlert

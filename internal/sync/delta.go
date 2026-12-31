@@ -53,8 +53,44 @@ type DeltaResponse struct {
 type DeltaService struct {
 	store *store.Store
 
-	ansMu    sync.RWMutex
-	ansCache map[string]map[string]struct{} // "<uid>:<courseID>" -> set of answered qids
+	ansMu          sync.RWMutex
+	ansCache       map[string]map[string]struct{} // "<uid>:<courseID>" -> set of answered qids
+	onStatsUpdated func(userID int64)
+}
+
+// CourseStudySummary holds aggregated per-(user, course) study counters for the leaderboard.
+type CourseStudySummary struct {
+	AttemptedQuestions int
+	TotalAttempts      int
+	CorrectCount       int
+	WrongCount         int
+	MasteredCount      int
+	LastStudyAt        int64
+}
+
+// SummarizeCourseRecords aggregates question records identically across admin user stats and leaderboard.
+func SummarizeCourseRecords(records map[string]DeltaRecord) CourseStudySummary {
+	var out CourseStudySummary
+	for _, r := range records {
+		if r.Attempts > 0 {
+			out.AttemptedQuestions++
+			out.TotalAttempts += r.Attempts
+		}
+		out.CorrectCount += r.CorrectCount
+		out.WrongCount += r.WrongCount
+		if r.ConsecutiveCorrect >= 2 && !r.InWrongBook {
+			out.MasteredCount++
+		}
+		if r.LastAttemptAt > out.LastStudyAt {
+			out.LastStudyAt = r.LastAttemptAt
+		}
+	}
+	return out
+}
+
+// SetOnStatsUpdated registers a post-commit hook invoked whenever user study or exam stats change.
+func (s *DeltaService) SetOnStatsUpdated(fn func(userID int64)) {
+	s.onStatsUpdated = fn
 }
 
 // NewDeltaService creates a DeltaService backed by Store.
@@ -207,6 +243,7 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 	mergedNotesBack := make([]DeltaNote, 0)
 	mergedPrefsBack := make([]DeltaPref, 0)
 	updatedSnapshots := make(map[string]map[string]DeltaRecord, len(courseOrder))
+	examCourses := make(map[string]bool)
 	isMySQL := s.store.IsMySQL()
 	nowMs := time.Now().UnixMilli()
 
@@ -247,8 +284,11 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			if err != nil {
 				return err
 			}
-			answeredCnt := countAnsweredRecords(recMap)
-			if err := s.upsertCourseSnapshotTx(ctx, tx, userID, courseID, blob, answeredCnt, seq, nowMs, isMySQL); err != nil {
+			sum := SummarizeCourseRecords(recMap)
+			if err := s.upsertCourseSnapshotTx(ctx, tx, userID, courseID, blob, sum.AttemptedQuestions, seq, nowMs, isMySQL); err != nil {
+				return err
+			}
+			if err := s.upsertLeaderboardStudyStatsTx(ctx, tx, userID, courseID, sum, nowMs, isMySQL); err != nil {
 				return err
 			}
 			if migrated {
@@ -280,6 +320,7 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			}
 			if n, _ := res.RowsAffected(); n > 0 {
 				insertedExam = true
+				examCourses[strings.ToLower(courseID)] = true
 			} else {
 				seq--
 			}
@@ -299,6 +340,20 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 			`, userID, userID, maxStoredExams)
 			if err != nil {
 				return err
+			}
+			for cid := range examCourses {
+				var exCnt int
+				var bestScore float64
+				if err := tx.QueryRowContext(ctx, `
+					SELECT COUNT(*), COALESCE(MAX(score), 0)
+					FROM user_exam_records
+					WHERE user_id = ? AND course_id = ?
+				`, userID, cid).Scan(&exCnt, &bestScore); err != nil {
+					return err
+				}
+				if err := s.upsertLeaderboardExamStatsTx(ctx, tx, userID, cid, exCnt, bestScore, nowMs, isMySQL); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -446,6 +501,9 @@ func (s *DeltaService) SyncDelta(ctx context.Context, userID int64, req DeltaReq
 	for cid, recMap := range updatedSnapshots {
 		s.putAnsweredCache(userID, cid, recMap)
 	}
+	if (len(updatedSnapshots) > 0 || len(examCourses) > 0) && s.onStatsUpdated != nil {
+		s.onStatsUpdated(userID)
+	}
 
 	// Fetch remote deltas in (req.LastSyncSeq, startSeq] from ReadDB (with transparent legacy v1.0.0 migration if needed).
 	deltas, err := s.fetchRemoteDeltas(ctx, userID, req.LastSyncSeq, startSeq)
@@ -565,6 +623,68 @@ func (s *DeltaService) upsertCourseSnapshotTx(ctx context.Context, tx *sql.Tx, u
 			sync_seq = excluded.sync_seq,
 			updated_at_ms = excluded.updated_at_ms
 	`, userID, courseID, blob, recordCount, syncSeq, updatedAtMs)
+	return err
+}
+
+func (s *DeltaService) upsertLeaderboardStudyStatsTx(ctx context.Context, tx *sql.Tx, userID int64, courseID string, sum CourseStudySummary, nowMs int64, isMySQL bool) error {
+	if isMySQL {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO user_leaderboard_stats (
+				user_id, course_id, attempted_questions, total_attempts, correct_count, wrong_count,
+				mastered_count, mock_exam_count, best_exam_score, last_study_at_ms, updated_at_ms
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+			ON DUPLICATE KEY UPDATE
+				attempted_questions = VALUES(attempted_questions),
+				total_attempts = VALUES(total_attempts),
+				correct_count = VALUES(correct_count),
+				wrong_count = VALUES(wrong_count),
+				mastered_count = VALUES(mastered_count),
+				last_study_at_ms = VALUES(last_study_at_ms),
+				updated_at_ms = VALUES(updated_at_ms)
+		`, userID, courseID, sum.AttemptedQuestions, sum.TotalAttempts, sum.CorrectCount, sum.WrongCount, sum.MasteredCount, sum.LastStudyAt, nowMs)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO user_leaderboard_stats (
+			user_id, course_id, attempted_questions, total_attempts, correct_count, wrong_count,
+			mastered_count, mock_exam_count, best_exam_score, last_study_at_ms, updated_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+		ON CONFLICT(user_id, course_id) DO UPDATE SET
+			attempted_questions = excluded.attempted_questions,
+			total_attempts = excluded.total_attempts,
+			correct_count = excluded.correct_count,
+			wrong_count = excluded.wrong_count,
+			mastered_count = excluded.mastered_count,
+			last_study_at_ms = excluded.last_study_at_ms,
+			updated_at_ms = excluded.updated_at_ms
+	`, userID, courseID, sum.AttemptedQuestions, sum.TotalAttempts, sum.CorrectCount, sum.WrongCount, sum.MasteredCount, sum.LastStudyAt, nowMs)
+	return err
+}
+
+func (s *DeltaService) upsertLeaderboardExamStatsTx(ctx context.Context, tx *sql.Tx, userID int64, courseID string, examCount int, bestScore float64, nowMs int64, isMySQL bool) error {
+	if isMySQL {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO user_leaderboard_stats (
+				user_id, course_id, attempted_questions, total_attempts, correct_count, wrong_count,
+				mastered_count, mock_exam_count, best_exam_score, last_study_at_ms, updated_at_ms
+			) VALUES (?, ?, 0, 0, 0, 0, 0, ?, ?, 0, ?)
+			ON DUPLICATE KEY UPDATE
+				mock_exam_count = VALUES(mock_exam_count),
+				best_exam_score = VALUES(best_exam_score),
+				updated_at_ms = VALUES(updated_at_ms)
+		`, userID, courseID, examCount, bestScore, nowMs)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO user_leaderboard_stats (
+			user_id, course_id, attempted_questions, total_attempts, correct_count, wrong_count,
+			mastered_count, mock_exam_count, best_exam_score, last_study_at_ms, updated_at_ms
+		) VALUES (?, ?, 0, 0, 0, 0, 0, ?, ?, 0, ?)
+		ON CONFLICT(user_id, course_id) DO UPDATE SET
+			mock_exam_count = excluded.mock_exam_count,
+			best_exam_score = excluded.best_exam_score,
+			updated_at_ms = excluded.updated_at_ms
+	`, userID, courseID, examCount, bestScore, nowMs)
 	return err
 }
 

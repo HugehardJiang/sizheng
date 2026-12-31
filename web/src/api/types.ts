@@ -626,3 +626,51 @@ export interface AdminStatsResponse {
   ok: true;
   stats: AdminDashboardStatsDTO;
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Reciprocal Opt-In Study Leaderboard                                       */
+/* -------------------------------------------------------------------------- */
+
+export type LeaderboardCourseScope = 'all' | 'mayuan' | 'xigai';
+export type LeaderboardSortKey = 'attempted' | 'mastered' | 'accuracy' | 'exams';
+
+export interface LeaderboardEntryDTO {
+  rank: number;
+  userId: number;
+  username: string;
+  displayName: string;
+  attemptedQuestions: number;
+  masteredCount: number;
+  totalAttempts: number;
+  accuracyPct: number;
+  mockExamCount: number;
+  bestExamScore: number;
+  lastStudyAt: number;
+  isMe?: boolean;
+}
+
+export interface LeaderboardMyRankDTO extends LeaderboardEntryDTO {
+  qualified: boolean;
+  percentilePct: number;
+  joinedAt: number;
+}
+
+export interface LeaderboardResponse {
+  ok: true;
+  authenticated: boolean;
+  optedIn: boolean;
+  course: LeaderboardCourseScope;
+  sort: LeaderboardSortKey;
+  minAccuracyQuestions: number;
+  participantCount: number;
+  qualifiedCount: number;
+  updatedAt: number;
+  entries?: LeaderboardEntryDTO[];
+  me?: LeaderboardMyRankDTO | null;
+}
+
+export interface LeaderboardOptInResponse {
+  ok: true;
+  optedIn: boolean;
+  participantCount: number;
+}

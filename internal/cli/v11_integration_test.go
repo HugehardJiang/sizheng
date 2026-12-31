@@ -233,6 +233,38 @@ func TestMySQLAndRedisFullStackIntegration(t *testing.T) {
 		t.Fatalf("vault unlock on MySQL failed: res=%+v err=%v", vRes, err)
 	}
 
+	// 6b. Opt-in reciprocal leaderboard across MySQL 8.0 + Redis Pub/Sub cross-node invalidation
+	lbGet0 := httptest.NewRequest(http.MethodGet, "/api/v1/leaderboard?course=xigai&sort=attempted", nil)
+	lbGet0.AddCookie(sessCookie)
+	lbRec0 := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(lbRec0, lbGet0)
+	if lbRec0.Code != http.StatusOK || bytes.Contains(lbRec0.Body.Bytes(), []byte(`"optedIn":true`)) || bytes.Contains(lbRec0.Body.Bytes(), []byte(`"entries"`)) {
+		t.Fatalf("expected unopted MySQL user blocked from leaderboard, got %d %s", lbRec0.Code, lbRec0.Body.String())
+	}
+	lbJoinReq := httptest.NewRequest(http.MethodPost, "/api/v1/leaderboard/opt-in", bytes.NewBufferString(`{"optedIn":true}`))
+	lbJoinReq.Header.Set("Content-Type", "application/json")
+	lbJoinReq.AddCookie(sessCookie)
+	lbJoinRec := httptest.NewRecorder()
+	nodeA.Handler.ServeHTTP(lbJoinRec, lbJoinReq)
+	if lbJoinRec.Code != http.StatusOK {
+		t.Fatalf("leaderboard opt-in on MySQL failed %d: %s", lbJoinRec.Code, lbJoinRec.Body.String())
+	}
+	lbGetB := httptest.NewRequest(http.MethodGet, "/api/v1/leaderboard?course=xigai&sort=attempted", nil)
+	lbGetB.AddCookie(sessCookie)
+	lbRecB := httptest.NewRecorder()
+	nodeB.Handler.ServeHTTP(lbRecB, lbGetB)
+	if lbRecB.Code != http.StatusOK || !bytes.Contains(lbRecB.Body.Bytes(), []byte(`"optedIn":true`)) || !bytes.Contains(lbRecB.Body.Bytes(), []byte(uname)) {
+		t.Fatalf("expected nodeB to see opted-in user on MySQL leaderboard, got %d %s", lbRecB.Code, lbRecB.Body.String())
+	}
+	lbLeaveReq := httptest.NewRequest(http.MethodPost, "/api/v1/leaderboard/opt-in", bytes.NewBufferString(`{"optedIn":false}`))
+	lbLeaveReq.Header.Set("Content-Type", "application/json")
+	lbLeaveReq.AddCookie(sessCookie)
+	lbLeaveRec := httptest.NewRecorder()
+	nodeB.Handler.ServeHTTP(lbLeaveRec, lbLeaveReq)
+	if lbLeaveRec.Code != http.StatusOK {
+		t.Fatalf("leaderboard opt-out on MySQL failed %d: %s", lbLeaveRec.Code, lbLeaveRec.Body.String())
+	}
+
 	// 7. SQLite -> MySQL 1-shot migration tool
 	srcSQLite := filepath.Join(t.TempDir(), "src.db")
 	srcApp, err := NewAppServer(ctx, ServerConfig{DBPath: srcSQLite})

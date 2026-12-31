@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Trophy,
   Type,
   Volume2,
   VolumeX,
@@ -153,6 +154,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
           badge: badgeCount > 0 ? badgeCount : undefined,
           badgeTone: dueReviewCount > 0 ? 'danger' : 'default',
         },
+        { id: 'leaderboard', title: '排行榜', icon: Trophy },
       ];
       if (vaultUnlocked) {
         base.push({ id: 'vault', title: '冲刺资料', icon: Sparkles });
@@ -356,7 +358,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
         {/* Mobile & Narrow-Tablet Primary Navigation Row (< 1024px) */}
         <nav
           aria-label="主导航"
-          className="flex justify-center border-t border-black/[0.06] px-2.5 py-1.5 lg:hidden dark:border-white/[0.08]"
+          className="flex justify-center overflow-x-auto no-scrollbar border-t border-black/[0.06] px-2.5 py-1.5 lg:hidden dark:border-white/[0.08]"
         >
           <LiquidTabBar
             items={navItems}

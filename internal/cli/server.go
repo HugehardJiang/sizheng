@@ -26,6 +26,7 @@ import (
 	"sizheng/internal/community"
 	"sizheng/internal/errata"
 	"sizheng/internal/httpx"
+	"sizheng/internal/leaderboard"
 	"sizheng/internal/setup"
 	"sizheng/internal/store"
 	syncsvc "sizheng/internal/sync"
@@ -69,6 +70,7 @@ type ServerRuntime struct {
 	Vault          *vault.Service
 	Community      *community.Service
 	Errata         *errata.Service
+	Leaderboard    *leaderboard.Service
 	Telemetry      *telemetry.Engine
 	Admin          *admin.Handler
 	SQLitePath     string
@@ -121,9 +123,10 @@ type AppServer struct {
 	Auth      *auth.Service
 	Sync      *syncsvc.Handler
 	Vault     *vault.Service
-	Community *community.Service
-	Errata    *errata.Service
-	Telemetry *telemetry.Engine
+	Community   *community.Service
+	Errata      *errata.Service
+	Leaderboard *leaderboard.Service
+	Telemetry   *telemetry.Engine
 
 	activeRuntime  atomic.Pointer[ServerRuntime]
 	ipEx           *httpx.IPExtractor
@@ -434,6 +437,12 @@ func (a *AppServer) buildRuntime(ctx context.Context, opts runtimeBuildOpts) (*S
 	errataSvc.SetAnswerChecker(syncHandler.Delta)
 	errataSvc.SetFilter(community.NewDefaultFilter())
 
+	lbSvc := leaderboard.NewService(st)
+	lbSvc.SetCache(distCache)
+	syncHandler.Delta.SetOnStatsUpdated(func(int64) {
+		lbSvc.InvalidateCache(context.Background())
+	})
+
 	adminHandler := admin.NewHandler(st, authSvc, commSvc, errataSvc, vaultSvc)
 	adminHandler.SetCache(distCache)
 	adminHandler.SetMeta(Version, a.startedAt)
@@ -444,6 +453,7 @@ func (a *AppServer) buildRuntime(ctx context.Context, opts runtimeBuildOpts) (*S
 	vaultSvc.RegisterRoutes(apiMux, authSvc, a.ipEx)
 	commSvc.RegisterRoutes(apiMux, authSvc)
 	errataSvc.RegisterRoutes(apiMux, authSvc)
+	lbSvc.RegisterRoutes(apiMux, authSvc)
 	adminHandler.RegisterRoutes(apiMux)
 	if telEngine != nil {
 		telEngine.RegisterRoutes(apiMux, a.ipEx)
@@ -460,6 +470,7 @@ func (a *AppServer) buildRuntime(ctx context.Context, opts runtimeBuildOpts) (*S
 		Vault:          vaultSvc,
 		Community:      commSvc,
 		Errata:         errataSvc,
+		Leaderboard:    lbSvc,
 		Telemetry:      telEngine,
 		Admin:          adminHandler,
 		SQLitePath:     opts.SQLitePath,
@@ -514,6 +525,7 @@ func (a *AppServer) syncConvenienceFields(rt *ServerRuntime) {
 	a.Vault = rt.Vault
 	a.Community = rt.Community
 	a.Errata = rt.Errata
+	a.Leaderboard = rt.Leaderboard
 	a.Telemetry = rt.Telemetry
 }
 
@@ -607,6 +619,10 @@ func handleRuntimePubSubEvent(rt *ServerRuntime, payload string) {
 		}
 	case payload == "vault:reload":
 		_ = rt.Vault.ReloadKeys(ctx)
+	case payload == "leaderboard:invalidate":
+		if rt.Leaderboard != nil {
+			rt.Leaderboard.InvalidateLocalCache()
+		}
 	case strings.HasPrefix(payload, "comments:"):
 		course := strings.TrimPrefix(payload, "comments:")
 		rt.Community.InvalidateCourseCounts(course)

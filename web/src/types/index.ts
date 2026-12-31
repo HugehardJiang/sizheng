@@ -262,7 +262,7 @@ export interface CoursePrefs {
   updatedAtMs?: number;
 }
 
-export type ActiveTab = 'study' | 'mock' | 'review' | 'vault';
+export type ActiveTab = 'study' | 'mock' | 'review' | 'leaderboard' | 'vault';
 export type ThemeMode = 'light' | 'dark';
 
 export * from './vault';

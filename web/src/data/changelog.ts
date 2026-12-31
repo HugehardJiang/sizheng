@@ -18,6 +18,21 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.12.0',
+    date: '2026-12-31',
+    title: '新增可选互惠刷题排行榜',
+    highlights: [
+      {
+        tag: '新增',
+        text: '顶部导航新增「排行榜」入口，采用严格互惠隐私机制：默认不加入，只有自愿加入的同学才能看到榜单与彼此数据；不加入则完全隐身，别人看不到你的数据，你也看不到他人数据。',
+      },
+      {
+        tag: '新增',
+        text: '支持「马原 / 习概 / 全科总榜」与「刷题榜 / 掌握榜 / 精准榜（满 50 题入榜）/ 模考榜」多维度排名，随时可一键退出并立即从全站榜单移除。',
+      },
+    ],
+  },
+  {
     version: '1.11.3',
     date: '2026-12-29',
     title: '挖空自测支持二次点击重新遮挡默背',

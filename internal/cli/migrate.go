@@ -303,6 +303,22 @@ func MigrateSQLiteToMySQL(ctx context.Context, sqlitePath, mysqlDSN string, out 
 		return err
 	}
 
+	// 8. leaderboard opt-in & materialized stats
+	if _, err := copyTable("user_leaderboard_optin",
+		`SELECT user_id, opted_in, joined_at_ms, updated_at_ms FROM user_leaderboard_optin`,
+		`INSERT INTO user_leaderboard_optin (user_id, opted_in, joined_at_ms, updated_at_ms) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE opted_in=VALUES(opted_in), joined_at_ms=VALUES(joined_at_ms), updated_at_ms=VALUES(updated_at_ms)`,
+		4,
+	); err != nil {
+		return err
+	}
+	if _, err := copyTable("user_leaderboard_stats",
+		`SELECT user_id, course_id, attempted_questions, total_attempts, correct_count, wrong_count, mastered_count, mock_exam_count, best_exam_score, last_study_at_ms, updated_at_ms FROM user_leaderboard_stats`,
+		`INSERT INTO user_leaderboard_stats (user_id, course_id, attempted_questions, total_attempts, correct_count, wrong_count, mastered_count, mock_exam_count, best_exam_score, last_study_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE attempted_questions=VALUES(attempted_questions), total_attempts=VALUES(total_attempts), correct_count=VALUES(correct_count), wrong_count=VALUES(wrong_count), mastered_count=VALUES(mastered_count), mock_exam_count=VALUES(mock_exam_count), best_exam_score=VALUES(best_exam_score), last_study_at_ms=VALUES(last_study_at_ms), updated_at_ms=VALUES(updated_at_ms)`,
+		11,
+	); err != nil {
+		return err
+	}
+
 	fmt.Fprintln(out, "迁移完成！可通过 `sizheng db check --mysql-dsn ...` 验证。")
 	return nil
 }
