@@ -31,6 +31,7 @@ import type {
 } from '../types';
 import { searchNotePoints, searchQuestions } from '../utils/questionUtils';
 import { Badge, Button, Dialog, EmptyState } from './bui';
+import { TextbookQuoteBox } from './TextbookQuoteBox';
 
 interface SearchModalProps {
   open: boolean;
@@ -695,6 +696,16 @@ const SearchModalContent: React.FC<Omit<SearchModalProps, 'open'>> = ({
                             <HighlightedStem text={q.explanation} terms={terms} />
                           </p>
                         </div>
+                      )}
+
+                      {q.textbookQuote && (
+                        <TextbookQuoteBox
+                          textbookQuote={q.textbookQuote}
+                          options={q.options}
+                          answer={q.answer}
+                          isJudge={isJudge}
+                          compact
+                        />
                       )}
 
                       <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">

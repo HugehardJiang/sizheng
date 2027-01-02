@@ -4,6 +4,7 @@ import { cn } from '../../lib/utils';
 import type { Question } from '../../types';
 import { getShuffledOptions, mapCanonicalKeysToDisplay } from '../../utils/optionShuffle';
 import { Badge, Button, Card } from '../bui';
+import { TextbookQuoteBox } from '../TextbookQuoteBox';
 
 interface ReviewQuestionCardProps {
   question: Question;
@@ -154,6 +155,17 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
               <span className="font-medium text-zinc-800 dark:text-zinc-200">解析：</span>
               {question.explanation}
             </p>
+          )}
+          {question.textbookQuote && (
+            <TextbookQuoteBox
+              textbookQuote={question.textbookQuote}
+              options={question.options}
+              answer={question.answer}
+              shuffledView={shuffledView}
+              isJudge={isJudge}
+              compact
+              className="mt-2"
+            />
           )}
         </div>
       )}

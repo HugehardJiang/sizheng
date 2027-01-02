@@ -28,6 +28,7 @@ import { parseClozeSegments } from '../../utils/notesLoader';
 import { type ShuffledOptionsResult, mapCanonicalKeysToDisplay } from '../../utils/optionShuffle';
 import { getMatchedNotePoints } from '../../utils/questionUtils';
 import { Badge, Button, InlineAlert } from '../bui';
+import { TextbookQuoteBox } from '../TextbookQuoteBox';
 
 export interface GradedState {
   selected: string[];
@@ -284,6 +285,16 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
               {question.explanation}
             </p>
           </div>
+        )}
+
+        {question.textbookQuote && (
+          <TextbookQuoteBox
+            textbookQuote={question.textbookQuote}
+            options={question.options}
+            answer={question.answer}
+            shuffledView={shuffledView}
+            isJudge={isJudge}
+          />
         )}
 
         {question.answerNote && (

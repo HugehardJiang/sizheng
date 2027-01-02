@@ -15,6 +15,35 @@ export interface OptionItem {
   text: string;
 }
 
+export interface TextbookPassage {
+  location: string;
+  text: string;
+}
+
+export interface TextbookExcerpt {
+  /** Present when mode === 'per_option'; canonical option key (A/B/C/D) */
+  optionKey?: string;
+  /** Canonical paragraph IDs in bundle.textbookPassages */
+  pids?: string[];
+  /** Hydrated textbook location path from bundle.textbookPassages */
+  location?: string;
+  /** Hydrated verbatim textbook paragraphs (joined by newline) */
+  quote?: string;
+  /** Exact verbatim substring inside quote to emphasize */
+  highlight?: string;
+  /** True when this specific option in per_option mode has no textbook text */
+  none?: boolean;
+  /** Concise note when none === true */
+  note?: string;
+}
+
+export interface TextbookQuote {
+  mode: 'whole' | 'per_option' | 'none';
+  excerpts?: TextbookExcerpt[];
+  /** Explanation when mode === 'none' (starts with 无教材原文) */
+  note?: string;
+}
+
 export interface Question {
   id: string;
   courseId?: CourseId;
@@ -32,6 +61,7 @@ export interface Question {
   answerStr: string;
   subTopic?: string;
   explanation?: string;
+  textbookQuote?: TextbookQuote;
   answerNote?: string;
   notePointIds?: string[];
   mergedBankNames?: string[];
@@ -129,6 +159,8 @@ export interface CourseBundle extends QuestionBank {
   hash?: string;
   generatedAt?: string;
   notes: Record<string, SectionNote>;
+  /** Deduplicated textbook paragraph dictionary referenced by Question.textbookQuote.excerpts[].pids */
+  textbookPassages?: Record<string, TextbookPassage>;
   /** Virtual curated bank definition (e.g. mayuan:curated referencing selectedIds + synthesizedQuestionIds) */
   curatedBank?: CuratedBankSpec | null;
 }

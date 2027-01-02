@@ -13,6 +13,9 @@ import type {
   QuestionPatchEntry,
   SectionNote,
   SiteManifest,
+  TextbookExcerpt,
+  TextbookPassage,
+  TextbookQuote,
   VaultEnvelope,
 } from '../types';
 import { idbGet, idbPut, STORE_NAMES } from './schema';
@@ -188,6 +191,60 @@ export async function fetchSiteManifest(): Promise<SiteManifest | null> {
   return getCachedSiteManifest();
 }
 
+export function hydrateTextbookQuotes(
+  questions: Question[],
+  textbookPassages?: Record<string, TextbookPassage>,
+): Question[] {
+  if (!textbookPassages || Object.keys(textbookPassages).length === 0) {
+    return questions;
+  }
+
+  return questions.map((q) => {
+    const tq = q.textbookQuote;
+    if (!tq || tq.mode === 'none' || !Array.isArray(tq.excerpts) || tq.excerpts.length === 0) {
+      return q;
+    }
+
+    let changed = false;
+    const hydratedExcerpts: TextbookExcerpt[] = tq.excerpts.map((ex) => {
+      if (ex.none || !Array.isArray(ex.pids) || ex.pids.length === 0) {
+        return ex;
+      }
+      const resolved = ex.pids
+        .map((pid) => textbookPassages[pid])
+        .filter((p): p is TextbookPassage => Boolean(p && p.text));
+      if (resolved.length === 0) {
+        return ex;
+      }
+
+      const uniqueLocations: string[] = [];
+      for (const p of resolved) {
+        if (p.location && !uniqueLocations.includes(p.location)) {
+          uniqueLocations.push(p.location);
+        }
+      }
+      const location = ex.location ?? uniqueLocations.join(' / ');
+      const quote = ex.quote ?? resolved.map((p) => p.text).join('\n');
+      changed = true;
+      return {
+        ...ex,
+        location,
+        quote,
+      };
+    });
+
+    if (!changed) return q;
+    const nextQuote: TextbookQuote = {
+      ...tq,
+      excerpts: hydratedExcerpts,
+    };
+    return {
+      ...q,
+      textbookQuote: nextQuote,
+    };
+  });
+}
+
 function normalizeCourseBundle(courseId: CourseId, raw: unknown, hash?: string): CourseBundle {
   const obj = raw as Record<string, unknown>;
   const rawNotes = obj.notes;
@@ -209,7 +266,14 @@ function normalizeCourseBundle(courseId: CourseId, raw: unknown, hash?: string):
 
   const banks = Array.isArray(obj.banks) ? (obj.banks as BankMeta[]) : [];
   const chapters = Array.isArray(obj.chapters) ? (obj.chapters as ChapterMeta[]) : [];
-  const questions = Array.isArray(obj.questions) ? (obj.questions as Question[]) : [];
+  const rawPassages =
+    obj.textbookPassages &&
+    typeof obj.textbookPassages === 'object' &&
+    !Array.isArray(obj.textbookPassages)
+      ? (obj.textbookPassages as Record<string, TextbookPassage>)
+      : undefined;
+  const rawQuestions = Array.isArray(obj.questions) ? (obj.questions as Question[]) : [];
+  const questions = hydrateTextbookQuotes(rawQuestions, rawPassages);
 
   const rawCurated = obj.curatedBank as
     | { bankId?: string; selectedIds?: string[]; synthesizedQuestionIds?: string[] }
@@ -241,6 +305,7 @@ function normalizeCourseBundle(courseId: CourseId, raw: unknown, hash?: string):
     chapters,
     questions,
     notes: canonicalNotes,
+    ...(rawPassages ? { textbookPassages: rawPassages } : {}),
     curatedBank,
   };
 }

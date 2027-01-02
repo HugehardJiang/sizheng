@@ -17,6 +17,7 @@ import {
   RollingNumber,
   StatusPill,
 } from '../bui';
+import { TextbookQuoteBox } from '../TextbookQuoteBox';
 import { formatCountdown } from './mockConstants';
 
 type ReviewFilter = 'all' | 'wrong' | 'unanswered' | 'multiple' | 'flagged';
@@ -415,6 +416,17 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
                         </span>
                         {q.explanation}
                       </div>
+                    )}
+
+                    {q.textbookQuote && (
+                      <TextbookQuoteBox
+                        textbookQuote={q.textbookQuote}
+                        options={q.options}
+                        answer={q.answer}
+                        isJudge={q.type === 'judge'}
+                        compact
+                        className="mt-2"
+                      />
                     )}
                   </div>
                 );

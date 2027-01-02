@@ -5,6 +5,7 @@ import {
   compareSemver,
   isChangelogEntryNew,
 } from '../../data/changelog';
+import { hydrateTextbookQuotes } from '../../db/bundleLoader';
 import type { CourseBundle, Question } from '../../types';
 import {
   calculateExamScore,
@@ -255,6 +256,7 @@ describe('changelog helpers and user-facing purity', () => {
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
     expect(newVersions).toEqual([
+      '1.15.0',
       '1.14.0',
       '1.13.2',
       '1.13.1',
@@ -683,5 +685,69 @@ describe('mock exam draft recovery & note point search (v1.14.0)', () => {
     expect(hits[1].pointId).toBe('p-body');
     expect(hits[1].plainContent).not.toContain('{{');
     expect(hits[1].plainContent).toContain('实践观点');
+  });
+
+  it('hydrates textbookQuote pids into verbatim multi-paragraph quotes and preserves none entries', () => {
+    const passages = {
+      P0002: {
+        location: '导论 · 一、什么是马克思主义',
+        text: '马克思主义是由马克思、恩格斯创立并为后继者所不断发展的科学理论体系。',
+      },
+      P0003: {
+        location: '导论 · 一、什么是马克思主义',
+        text: '马克思主义哲学、马克思主义政治经济学和科学社会主义是其三个基本组成部分。',
+      },
+      P0010: {
+        location: '导论 · 二、马克思主义的创立与发展',
+        text: '德国古典哲学、英国古典政治经济学和英法空想社会主义是直接理论来源。',
+      },
+    };
+    const makeBase = (id: string, textbookQuote: Question['textbookQuote']): Question => ({
+      id,
+      bankId: 'mayuan:1jikao',
+      bankName: '1机考',
+      chapterId: 'mayuan:ch0',
+      chapterTitle: '导论',
+      sectionId: 'mayuan:ch0-s1',
+      sectionTitle: '导论',
+      type: 'single',
+      number: 1,
+      stem: '测试题干',
+      options: [
+        { key: 'A', text: '甲' },
+        { key: 'B', text: '乙' },
+      ],
+      answer: ['A'],
+      answerStr: 'A',
+      textbookQuote,
+    });
+
+    const hydrated = hydrateTextbookQuotes(
+      [
+        makeBase('mayuan:q1', {
+          mode: 'whole',
+          excerpts: [{ pids: ['P0002', 'P0003'], highlight: '三个基本组成部分' }],
+        }),
+        makeBase('mayuan:q2', {
+          mode: 'per_option',
+          excerpts: [
+            { optionKey: 'A', pids: ['P0010'], highlight: '直接理论来源' },
+            { optionKey: 'B', none: true, note: '无教材原文（干扰项）' },
+          ],
+        }),
+        makeBase('mayuan:q3', {
+          mode: 'none',
+          note: '无教材原文（2023版教材未直接收录）',
+        }),
+      ],
+      passages,
+    );
+
+    expect(hydrated[0].textbookQuote?.excerpts?.[0].location).toBe('导论 · 一、什么是马克思主义');
+    expect(hydrated[0].textbookQuote?.excerpts?.[0].quote).toContain('\n');
+    expect(hydrated[0].textbookQuote?.excerpts?.[0].quote).toContain('三个基本组成部分');
+    expect(hydrated[1].textbookQuote?.excerpts?.[0].location).toBe('导论 · 二、马克思主义的创立与发展');
+    expect(hydrated[1].textbookQuote?.excerpts?.[1].none).toBe(true);
+    expect(hydrated[2].textbookQuote?.mode).toBe('none');
   });
 });
