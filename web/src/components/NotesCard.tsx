@@ -165,7 +165,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
 
     return (
       <Card radius="2xl" surface="default" className="bui-enter overflow-hidden">
-        <CardHeader className="gap-3 p-4 pb-4 sm:gap-4 sm:p-6 sm:pb-5">
+        <CardHeader className="gap-3 p-3 pb-3 sm:gap-4 sm:p-5 sm:pb-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
             <div className="min-w-0 sm:min-w-[240px] sm:flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -184,7 +184,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
               </h2>
 
               {note?.overview && (
-                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
                   {note.overview}
                 </p>
               )}
@@ -319,7 +319,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
 
         <div className="border-t border-zinc-200 dark:border-zinc-800" />
 
-        <CardContent className="space-y-3 pt-4 sm:space-y-4 sm:pt-6">
+        <CardContent className="space-y-3 px-2.5 pt-3.5 pb-3.5 sm:space-y-4 sm:px-5 sm:pt-5 sm:pb-5">
           {/* Cloze Quick Controls */}
           {clozeMode && visibleParsedPoints.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs sm:px-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
@@ -379,7 +379,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                     key={pt.id}
                     id={`note-point-${pt.id}`}
                     className={cn(
-                      'rounded-xl border px-3 py-3 transition-[background-color,border-color,box-shadow] duration-300 sm:px-4 sm:py-3.5',
+                      'rounded-xl border px-2.5 py-2.5 transition-[background-color,border-color,box-shadow] duration-300 sm:px-4 sm:py-3.5',
                       isMastered
                         ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900/60 dark:bg-emerald-950/20'
                         : 'border-zinc-200 bg-zinc-50/50 dark:border-zinc-800 dark:bg-zinc-900/40',

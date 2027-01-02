@@ -165,7 +165,7 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
   return (
     <InlineAlert
       tone={tone}
-      className="mt-5"
+      className="mt-4 p-2.5 sm:mt-5 sm:p-4"
       title={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -269,7 +269,7 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
         )}
 
         {question.explanation && (
-          <div className="rounded-xl border border-zinc-200/80 bg-white/75 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
+          <div className="rounded-lg border border-zinc-200/80 bg-white/80 px-2.5 py-2 sm:rounded-xl sm:px-3.5 sm:py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
               <div className="flex items-center gap-1.5">
                 <Lightbulb aria-hidden="true" className="size-3.5 text-amber-500" />
@@ -318,7 +318,7 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
         )}
 
         {(telemetryStat || onVoteQuestion) && (
-          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800/80 dark:bg-zinc-900/45">
+          <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/75 px-2.5 py-2 sm:rounded-xl sm:px-3 dark:border-zinc-800/80 dark:bg-zinc-900/45">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-zinc-600 tabular-nums dark:text-zinc-400">
                 {telemetryStat ? (
@@ -509,7 +509,7 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
         )}
 
         {showNoteDrawer && relevantPoints.length > 0 && (
-          <div className="bui-enter space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3.5 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">
+          <div className="bui-enter space-y-2.5 rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-800 sm:rounded-xl sm:p-3.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">
             {relevantPoints.map((pt) => (
               <div key={pt.id}>
                 <div className="text-xs font-semibold text-zinc-950 dark:text-zinc-50">

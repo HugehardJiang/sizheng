@@ -460,7 +460,7 @@ const SearchModalContent: React.FC<Omit<SearchModalProps, 'open'>> = ({
         id={listboxId}
         role="listbox"
         aria-label={scope === 'questions' ? '搜题结果' : '背诵要点搜索结果'}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5 sm:p-2"
       >
         {!keyword.trim() ? (
           <div className="px-4 py-10 text-center">
@@ -590,7 +590,7 @@ const SearchModalContent: React.FC<Omit<SearchModalProps, 'open'>> = ({
                     }
                   }}
                   className={cn(
-                    'group cursor-pointer rounded-xl border px-3 py-2.5 transition-colors duration-150 ease-out',
+                    'group cursor-pointer rounded-xl border px-2.5 py-2 transition-colors duration-150 ease-out sm:px-3 sm:py-2.5',
                     isExpanded
                       ? 'border-zinc-300 bg-zinc-50/90 dark:border-zinc-700 dark:bg-zinc-900/80'
                       : isSelected

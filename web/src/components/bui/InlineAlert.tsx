@@ -57,6 +57,56 @@ export function InlineAlert({
 }: InlineAlertProps) {
   const style = TONE_STYLES[tone];
   const Icon = style.icon;
+  const hasFullWidthBody = Boolean(title && (description || children || action));
+
+  if (hasFullWidthBody) {
+    return (
+      <motion.div
+        animate={{ opacity: 1, y: 0 }}
+        initial={{ opacity: 0, y: 4 }}
+        transition={{ duration: 0.22, ease: EASE_OUT }}
+        role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'}
+        className={cn(
+          'relative rounded-xl border p-3 sm:rounded-2xl sm:p-4',
+          style.container,
+          className,
+        )}
+      >
+        <div className="flex items-start gap-2 sm:gap-2.5">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'flex size-6 shrink-0 items-center justify-center rounded-full sm:size-7',
+              style.iconWrap,
+            )}
+          >
+            <Icon className="size-3.5 sm:size-4" />
+          </span>
+
+          <div className="min-w-0 flex-1 pt-0.5 text-sm font-semibold leading-5">{title}</div>
+
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="关闭提示"
+              className="-mt-1 -mr-1 flex size-7 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors duration-150 hover:bg-black/5 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-zinc-100"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </button>
+          )}
+        </div>
+
+        {description && (
+          <div className="mt-1.5 text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+            {description}
+          </div>
+        )}
+        {children}
+        {action && <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:mt-3 sm:gap-2">{action}</div>}
+      </motion.div>
+    );
+  }
 
   return (
     <motion.div
@@ -65,7 +115,7 @@ export function InlineAlert({
       transition={{ duration: 0.22, ease: EASE_OUT }}
       role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'}
       className={cn(
-        'relative flex items-start gap-3 rounded-2xl border p-4',
+        'relative flex items-start gap-2.5 rounded-xl border p-3 sm:rounded-2xl sm:p-4',
         style.container,
         className,
       )}
@@ -73,22 +123,22 @@ export function InlineAlert({
       <span
         aria-hidden="true"
         className={cn(
-          'flex size-7 shrink-0 items-center justify-center rounded-full',
+          'flex size-6 shrink-0 items-center justify-center rounded-full sm:size-7',
           style.iconWrap,
         )}
       >
-        <Icon className="size-4" />
+        <Icon className="size-3.5 sm:size-4" />
       </span>
 
       <div className="min-w-0 flex-1 pt-0.5">
         {title && <div className="text-sm font-semibold leading-5">{title}</div>}
         {description && (
-          <div className="mt-0.5 text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+          <div className="text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-400">
             {description}
           </div>
         )}
         {children}
-        {action && <div className="mt-3 flex flex-wrap items-center gap-2">{action}</div>}
+        {action && <div className="mt-2.5 flex flex-wrap items-center gap-2">{action}</div>}
       </div>
 
       {onDismiss && (

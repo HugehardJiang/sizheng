@@ -485,7 +485,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
 
     if (activeQuiz) {
       return (
-        <div className="mx-auto max-w-3xl px-2.5 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto max-w-4xl px-2 py-3 sm:px-5 sm:py-5">
           <PracticeView
             title={activeQuiz.title}
             questions={activeQuiz.questions}
@@ -518,7 +518,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
     const activeQuizBankLabel = mode === 'predicted' ? '押题版' : '速成版';
 
     return (
-      <div className="mx-auto max-w-[1380px] space-y-4 px-2.5 py-4 sm:px-6 sm:py-5">
+      <div className="mx-auto max-w-[1440px] space-y-3.5 px-2 py-3 sm:space-y-4 sm:px-5 sm:py-5">
         {/* Top Control Bar */}
         <Card radius="2xl" surface="default">
           <CardHeader className="gap-4 pb-4">
@@ -803,7 +803,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
           className={
             isSearching
               ? 'space-y-4'
-              : 'grid grid-cols-1 gap-5 lg:grid-cols-[264px_minmax(0,1fr)] min-[1380px]:grid-cols-[272px_minmax(0,1fr)]'
+              : 'grid grid-cols-1 gap-4 lg:grid-cols-[248px_minmax(0,1fr)] lg:gap-5 min-[1380px]:grid-cols-[260px_minmax(0,1fr)]'
           }
         >
           {/* Desktop Chapter Sidebar */}
@@ -1013,14 +1013,14 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                       </h2>
                     </CardHeader>
                     <div className="border-t border-zinc-200 dark:border-zinc-800" />
-                    <CardContent className="space-y-3 px-2.5 pt-3.5 sm:px-6 sm:pt-5">
+                    <CardContent className="space-y-3 px-2 pt-3 pb-3 sm:px-5 sm:pt-5 sm:pb-5">
                       {ch.items.map((item) => {
                         const linked = predQuestionsBySource.get(item.id) ?? [];
                         const compactTips = showTips ? compactPredictedTips(item.tips) : [];
                         return (
                           <article
                             key={item.id}
-                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 px-3 py-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
+                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 px-2.5 py-2.5 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
                           >
                             <h3 className="text-sm leading-6 font-semibold text-zinc-950 dark:text-zinc-50">
                               <span className="mr-1.5 text-zinc-400 tabular-nums dark:text-zinc-500">
@@ -1150,13 +1150,13 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                       )}
                     </CardHeader>
                     <div className="border-t border-zinc-200 dark:border-zinc-800" />
-                    <CardContent className="space-y-3 px-2.5 pt-3.5 sm:px-6 sm:pt-5">
+                    <CardContent className="space-y-3 px-2 pt-3 pb-3 sm:px-5 sm:pt-5 sm:pb-5">
                       {ch.points.map((pt) => {
                         const linked = sprintQuestionsBySource.get(pt.id) ?? [];
                         return (
                           <article
                             key={pt.id}
-                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 px-3 py-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
+                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 px-2.5 py-2.5 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
                           >
                             <h3 className="text-sm leading-6 font-semibold text-zinc-950 dark:text-zinc-50">
                               {pt.title}

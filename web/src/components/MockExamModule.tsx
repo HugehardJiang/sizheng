@@ -839,11 +839,11 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       const timerTone = isUrgent ? 'danger' : isWarn ? 'warning' : 'neutral';
 
       return (
-        <div className="mx-auto max-w-6xl px-2.5 py-4 pb-24 sm:px-6 sm:py-5 sm:pb-5">
+        <div className="mx-auto max-w-7xl px-2 py-3 pb-24 sm:px-5 sm:py-5 sm:pb-5">
           {/* Exam Top Status Bar */}
           <Card
             radius="2xl"
-            className="bui-enter mb-4 flex items-center justify-between gap-2 px-3.5 py-3 sm:gap-3 sm:px-5"
+            className="bui-enter mb-3.5 flex items-center justify-between gap-2 px-3 py-2.5 sm:mb-4 sm:gap-3 sm:px-5 sm:py-3"
             style={enterStyle(0)}
           >
             <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
@@ -908,7 +908,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
               radius="2xl"
               onTouchStart={onExamTouchStart}
               onTouchEnd={onExamTouchEnd}
-              className="bui-enter p-3.5 sm:p-8"
+              className="bui-enter p-3 sm:p-6"
               style={enterStyle(1)}
             >
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -957,7 +957,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
                         onClick={() => selectOption(opt.canonicalKey)}
                         aria-pressed={selected}
                         className={cn(
-                          'flex min-h-[48px] w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:px-4 sm:py-3',
+                          'flex min-h-[48px] w-full items-start gap-2 rounded-xl border px-2.5 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:gap-3 sm:px-4 sm:py-3',
                           FOCUS_RING,
                           selected
                             ? 'border-zinc-900 bg-zinc-900/[0.04] dark:border-zinc-100 dark:bg-zinc-100/[0.08]'
@@ -1152,7 +1152,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
 
     if (phase === 'redrill' && redrillQuestions.length > 0 && onRecordAnswer && onToggleBookmark) {
       return (
-        <div className="mx-auto max-w-3xl px-2.5 py-4 sm:px-6 sm:py-6">
+        <div className="mx-auto max-w-4xl px-2 py-3 sm:px-5 sm:py-5">
           <PracticeView
             title={`模考错题重刷（${redrillQuestions.length} 题）`}
             questions={redrillQuestions}

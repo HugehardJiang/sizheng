@@ -47,7 +47,7 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
       : question.answerStr;
 
   return (
-    <Card radius="xl" className="bui-cv-auto p-3.5 sm:p-4">
+    <Card radius="xl" className="bui-cv-auto p-2.5 sm:p-4">
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
           {badges}
@@ -75,7 +75,7 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
             <div
               key={opt.canonicalKey}
               className={cn(
-                'flex items-start gap-2.5 rounded-xl border px-3 py-2 text-[13px] leading-relaxed transition-colors duration-150',
+                'flex items-start gap-2 rounded-xl border px-2.5 py-2 text-[13px] leading-relaxed transition-colors duration-150 sm:gap-2.5 sm:px-3',
                 highlighted
                   ? 'border-emerald-500/40 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-100'
                   : 'border-zinc-200/80 bg-zinc-50/50 text-zinc-700 dark:border-zinc-800/80 dark:bg-zinc-900/40 dark:text-zinc-300',
@@ -121,7 +121,7 @@ export const ReviewQuestionCard: React.FC<ReviewQuestionCardProps> = ({
           </Button>
         </div>
       ) : (
-        <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div className="mt-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-2 text-xs sm:mt-3 sm:px-3 sm:py-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">

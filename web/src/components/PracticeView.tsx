@@ -568,7 +568,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
         className="bui-enter relative mb-24 overflow-hidden sm:mb-0"
       >
         {/* Compact Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-5 sm:py-3 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-2.5 py-2 sm:px-5 sm:py-2.5 dark:border-zinc-800">
           <div className="flex flex-wrap items-center gap-2">
             {onExit && (
               <Button variant="ghost" size="xs" onClick={onExit} className="gap-1">
@@ -742,7 +742,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
 
         {/* Optional Question Nav Grid */}
         {showNavGrid && (
-          <div className="border-b border-zinc-200 bg-zinc-50/70 px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
+          <div className="border-b border-zinc-200 bg-zinc-50/70 px-3 py-2.5 sm:px-5 sm:py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
             <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
               {questions.map((q, idx) => {
                 const g = gradedMap[q.id];
@@ -775,7 +775,7 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
         )}
 
         {/* Question Body */}
-        <div key={currentQuestion.id} className="animate-question-in px-3.5 py-4 sm:px-8 sm:py-6">
+        <div key={currentQuestion.id} className="animate-question-in px-2.5 py-3.5 sm:px-6 sm:py-5">
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <Badge variant="subtle" size="sm">
               {isJudge
@@ -833,8 +833,8 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
           </h3>
 
           {/* Options */}
-          <div data-tour="practice-options" className="mt-5">
-            <div className="space-y-2.5">
+          <div data-tour="practice-options" className="mt-4 sm:mt-5">
+            <div className="space-y-2 sm:space-y-2.5">
               {(shuffledView?.options ?? []).map((opt, optIdx) => {
                 const isSelected = currentGraded
                   ? currentGraded.selected.includes(opt.canonicalKey)
@@ -910,12 +910,12 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
                         : toggleMultiOption(opt.canonicalKey)
                     }
                     className={cn(
-                      'group relative flex min-h-[50px] w-full touch-manipulation items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:min-h-[48px] sm:px-4 sm:py-3',
+                      'group relative flex min-h-[48px] w-full touch-manipulation items-center justify-between gap-2 rounded-xl border px-2.5 py-2.5 text-left transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.99] sm:gap-3 sm:px-4 sm:py-3',
                       cardCls,
                       FOCUS_RING_INSET,
                     )}
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-2 sm:gap-3">
                       <span
                         className={cn(
                           'mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border text-xs font-semibold tabular-nums transition-colors duration-150',

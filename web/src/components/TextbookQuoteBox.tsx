@@ -179,8 +179,8 @@ export const TextbookQuoteBox: React.FC<TextbookQuoteBoxProps> = ({
     return (
       <div
         className={cn(
-          'rounded-xl border border-zinc-200/80 bg-zinc-50/70 dark:border-zinc-800/80 dark:bg-zinc-900/45',
-          compact ? 'px-3 py-2' : 'px-3.5 py-2.5',
+          'rounded-lg border border-zinc-200/80 bg-zinc-50/70 sm:rounded-xl dark:border-zinc-800/80 dark:bg-zinc-900/45',
+          compact ? 'px-2.5 py-2' : 'px-2.5 py-2 sm:px-3.5 sm:py-2.5',
           className,
         )}
       >
@@ -216,13 +216,13 @@ export const TextbookQuoteBox: React.FC<TextbookQuoteBoxProps> = ({
   return (
     <div
       className={cn(
-        'rounded-xl border border-amber-200/75 bg-amber-50/35 dark:border-amber-500/20 dark:bg-amber-950/15',
-        compact ? 'px-3 py-2' : 'px-3.5 py-2.5',
+        'rounded-lg border border-amber-200/75 border-l-[3px] border-l-amber-500/80 bg-amber-50/35 sm:rounded-xl dark:border-amber-500/20 dark:border-l-amber-500/65 dark:bg-amber-950/15',
+        compact ? 'px-2.5 py-2' : 'px-2.5 py-2 sm:px-3.5 sm:py-2.5',
         className,
       )}
     >
       {/* Header */}
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
           <BookOpenText
             aria-hidden="true"
@@ -247,7 +247,7 @@ export const TextbookQuoteBox: React.FC<TextbookQuoteBoxProps> = ({
 
       {/* Whole-question mode */}
       {textbookQuote.mode === 'whole' && (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {excerpts.map((ex, idx) => (
             <div
               key={idx}
@@ -262,21 +262,19 @@ export const TextbookQuoteBox: React.FC<TextbookQuoteBoxProps> = ({
                   出处 {idx + 1}：{ex.location}
                 </div>
               )}
-              <div className="border-l-2 border-amber-400/75 pl-2.5 dark:border-amber-500/50">
-                <ExcerptBody
-                  excerpt={ex}
-                  collapseThreshold={compact ? 420 : 760}
-                  compact={compact}
-                />
-              </div>
+              <ExcerptBody
+                excerpt={ex}
+                collapseThreshold={compact ? 420 : 760}
+                compact={compact}
+              />
             </div>
           ))}
         </div>
       )}
 
-      {/* Per-option mode */}
+      {/* Per-option mode: flat divided rows inside the amber card (no nested inner boxes) */}
       {textbookQuote.mode === 'per_option' && (
-        <div className="space-y-2">
+        <div className="divide-y divide-amber-200/70 dark:divide-amber-500/15">
           {excerpts.map((ex, idx) => {
             const canonicalKey = ex.optionKey ?? '';
             const displayKey =
@@ -289,10 +287,10 @@ export const TextbookQuoteBox: React.FC<TextbookQuoteBoxProps> = ({
             return (
               <div
                 key={canonicalKey || idx}
-                className="rounded-lg border border-amber-200/65 bg-white/75 px-2.5 py-2 dark:border-amber-500/15 dark:bg-zinc-950/55"
+                className="pt-2 pb-2 first:pt-0.5 last:pb-0 sm:pt-2.5 sm:pb-2.5"
               >
-                <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <span
                       className={cn(
                         'bui-mono inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-[11px] font-semibold',
@@ -315,7 +313,7 @@ export const TextbookQuoteBox: React.FC<TextbookQuoteBoxProps> = ({
                     )}
                   </div>
                   {ex.location && !ex.none && (
-                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <span className="min-w-0 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
                       {ex.location}
                     </span>
                   )}

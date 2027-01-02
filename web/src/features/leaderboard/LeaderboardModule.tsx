@@ -238,7 +238,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
   if (!authenticated || !user || !data || !data.authenticated || !data.optedIn) {
     const participantCount = data?.participantCount ?? 0;
     return (
-      <div className="mx-auto max-w-2xl space-y-4 px-3 py-6 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-3xl space-y-4 px-2 py-4 sm:px-5 sm:py-8">
         {error && (
           <InlineAlert
             tone="danger"
@@ -248,7 +248,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
           />
         )}
 
-        <Card radius="3xl" className="bui-enter p-6 text-center sm:p-9" style={enterStyle(0)}>
+        <Card radius="3xl" className="bui-enter p-4 text-center sm:p-8" style={enterStyle(0)}>
           <div className="flex justify-center">
             <StatusPill tone="neutral" icon={<Lock aria-hidden="true" className="size-3.5" />}>
               互惠隐私机制 · 自愿加入
@@ -353,7 +353,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
   })();
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5 px-3 py-5 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-5xl space-y-4 px-2 py-4 sm:space-y-5 sm:px-5 sm:py-6">
       {error && (
         <InlineAlert
           tone="danger"
@@ -364,7 +364,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
       )}
 
       {/* Personal Rank Card */}
-      <Card radius="2xl" className="bui-enter p-4 sm:p-6" style={enterStyle(0)}>
+      <Card radius="2xl" className="bui-enter p-3.5 sm:p-5" style={enterStyle(0)}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3.5">
             <div className="flex size-12 shrink-0 flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-950 text-white dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-950">
@@ -633,7 +633,7 @@ export const LeaderboardModule: React.FC<LeaderboardModuleProps> = ({
                 <div
                   key={entry.userId}
                   className={cn(
-                    'flex items-center gap-2.5 px-3.5 py-3 transition-colors sm:gap-3.5 sm:px-5',
+                    'flex items-center gap-2 px-2.5 py-2.5 transition-colors sm:gap-3.5 sm:px-5 sm:py-3',
                     entry.isMe
                       ? 'bg-zinc-900/[0.04] dark:bg-zinc-100/[0.06]'
                       : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40',

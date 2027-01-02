@@ -500,7 +500,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
     const activeViewMode = sectionQuestions.length === 0 ? 'notes' : viewMode;
 
     return (
-      <div className="mx-auto max-w-[1380px] space-y-4 px-2.5 py-4 sm:px-6 sm:py-5">
+      <div className="mx-auto max-w-[1440px] space-y-3.5 px-2 py-3 sm:space-y-4 sm:px-5 sm:py-5">
         {!zenMode && (
           <DailyMomentumBar
             stats={dailyStats}
@@ -510,7 +510,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
         )}
 
         {sprintQuestions ? (
-          <div className="mx-auto max-w-3xl">
+          <div className="mx-auto max-w-4xl">
             <PracticeView
               title="3 分钟智能快刷（精选 10 题）"
               questions={sprintQuestions}
@@ -545,7 +545,7 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
         ) : (
           <>
             {zenMode && (
-              <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-full border border-black/[0.1] bg-zinc-50/90 px-3.5 py-1.5 text-xs dark:border-white/[0.12] dark:bg-zinc-900/70">
+              <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 rounded-full border border-black/[0.1] bg-zinc-50/90 px-3.5 py-1.5 text-xs dark:border-white/[0.12] dark:bg-zinc-900/70">
                 <span className="flex min-w-0 items-center gap-2 text-zinc-600 dark:text-zinc-300">
                   <span
                     aria-hidden="true"
@@ -633,8 +633,8 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
             <div
               className={
                 zenMode
-                  ? 'mx-auto max-w-3xl'
-                  : 'grid grid-cols-1 gap-5 lg:grid-cols-[264px_minmax(0,1fr)] min-[1380px]:grid-cols-[272px_minmax(0,1fr)]'
+                  ? 'mx-auto max-w-4xl'
+                  : 'grid grid-cols-1 gap-4 lg:grid-cols-[248px_minmax(0,1fr)] lg:gap-5 min-[1380px]:grid-cols-[260px_minmax(0,1fr)]'
               }
             >
               {/* Desktop Sidebar */}

@@ -184,7 +184,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5 px-3 py-6 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-3xl space-y-4 px-2 py-4 sm:space-y-5 sm:px-5 sm:py-8">
       {pendingDraft && onResumeDraft && onDiscardDraft && (
         <InlineAlert
           tone="warning"
@@ -208,7 +208,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         />
       )}
 
-      <Card radius="3xl" className="bui-enter p-6 text-center sm:p-8" style={enterStyle(0)}>
+      <Card radius="3xl" className="bui-enter p-3.5 text-center sm:p-7" style={enterStyle(0)}>
         <div className="flex justify-center">
           <StatusPill tone="neutral" dot>
             {isCustomSpec
@@ -225,7 +225,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         </p>
 
         {/* 3 Monochrome Stat Columns */}
-        <div className="mx-auto mt-6 grid max-w-lg grid-cols-3 divide-x divide-zinc-200 rounded-2xl border border-zinc-200 bg-zinc-50/70 py-3.5 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div className="mx-auto mt-5 grid max-w-2xl grid-cols-3 divide-x divide-zinc-200 rounded-2xl border border-zinc-200 bg-zinc-50/70 py-3 sm:mt-6 sm:py-3.5 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/50">
           <div>
             <div className="text-lg font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-zinc-50">
               {effectiveSingle} + {effectiveMultiple}
@@ -258,7 +258,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         </div>
 
         {/* Customizable Question Count & Duration Panel */}
-        <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div className="mx-auto mt-4 max-w-2xl rounded-2xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-left sm:px-4 sm:py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <SlidersHorizontal
@@ -444,7 +444,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           )}
         </div>
 
-        <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+        <div className="mx-auto mt-3.5 max-w-2xl rounded-2xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-left sm:mt-4 sm:px-4 sm:py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
           <div className="flex items-center justify-between gap-3">
             <label
               htmlFor="mock-priority-switch"
@@ -472,7 +472,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         </div>
 
         {onToggleShuffleOptions && (
-          <div className="mx-auto mt-3 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+          <div className="mx-auto mt-3 max-w-2xl rounded-2xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-left sm:px-4 sm:py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
             <div className="flex items-center justify-between gap-3">
               <label
                 htmlFor="mock-shuffle-options-switch"
@@ -500,7 +500,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
 
         {/* Exam Chapter & Section Scope Selector */}
         {(onToggleExcludeChapter || onToggleExcludeSection) && chapters.length > 0 && (
-          <div className="mx-auto mt-4 max-w-lg rounded-2xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-left dark:border-zinc-800 dark:bg-zinc-900/50">
+          <div className="mx-auto mt-3.5 max-w-2xl rounded-2xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-left sm:mt-4 sm:px-4 sm:py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-medium text-zinc-950 dark:text-zinc-50">
@@ -650,7 +650,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         {zeroTargetSpec ? (
           <InlineAlert
             tone="danger"
-            className="mx-auto mt-3 max-w-lg text-left"
+            className="mx-auto mt-3 max-w-2xl text-left"
             title="请至少设置 1 道单选题或多选题"
             description="当前自定义单选与多选题数均为 0，请调高任一题型数量或一键恢复考纲默认。"
             action={
@@ -662,7 +662,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         ) : hasNoQuestions ? (
           <InlineAlert
             tone="danger"
-            className="mx-auto mt-3 max-w-lg text-left"
+            className="mx-auto mt-3 max-w-2xl text-left"
             title="当前考试范围内暂无可用题目"
             description="请至少保留一个包含单选或多选题的小节，或恢复全部章节后再开始模考。"
             action={
@@ -676,7 +676,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
         ) : isReducedPaper ? (
           <InlineAlert
             tone="info"
-            className="mx-auto mt-3 max-w-lg text-left"
+            className="mx-auto mt-3 max-w-2xl text-left"
             title="已按当前考试范围自适应组卷"
             description={`当前范围共有 ${effectiveSingle} 道单选、${effectiveMultiple} 道多选，本次模考将按实际可用题量组卷（满分 ${effectiveMaxScore} 分）。`}
             action={
@@ -692,7 +692,7 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
           !prioritySummary.canBuildFullPriorityExam && (
             <InlineAlert
               tone="warning"
-              className="mx-auto mt-3 max-w-lg text-left"
+              className="mx-auto mt-3 max-w-2xl text-left"
               title="当前新题与错题不足以组成一套完整新卷"
               description={`当前「${currentSourceLabel}」${shortfallParts.join('、')}，开考时将自动用最久未刷的熟题补足，并尽量避开上一套刚做过的题。`}
               action={

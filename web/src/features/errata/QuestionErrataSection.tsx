@@ -166,7 +166,7 @@ const QuestionErrataInner: React.FC<QuestionErrataSectionProps> = ({
           setExpanded((v) => !v);
         }}
         className={cn(
-          'flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-amber-100/50 dark:hover:bg-amber-500/10',
+          'flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors hover:bg-amber-100/50 sm:px-3.5 sm:py-2.5 dark:hover:bg-amber-500/10',
           expanded
             ? 'rounded-t-xl border-b border-amber-200/70 dark:border-amber-500/20'
             : 'rounded-xl',
@@ -192,7 +192,7 @@ const QuestionErrataInner: React.FC<QuestionErrataSectionProps> = ({
       </button>
 
       {expanded && (
-        <div className="space-y-2.5 p-3.5">
+        <div className="space-y-2.5 p-2.5 sm:p-3.5">
           {error && (
             <InlineAlert
               tone="danger"
@@ -222,7 +222,7 @@ const QuestionErrataInner: React.FC<QuestionErrataSectionProps> = ({
                 return (
                   <div
                     key={rep.id}
-                    className="rounded-xl border border-zinc-200/80 bg-white px-3 py-2.5 text-xs dark:border-zinc-800/80 dark:bg-zinc-950/90"
+                    className="rounded-lg border border-zinc-200/80 bg-white px-2.5 py-2 text-xs sm:rounded-xl sm:px-3 sm:py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/90"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">

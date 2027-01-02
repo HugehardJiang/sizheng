@@ -136,9 +136,9 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
   ];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-6xl space-y-4 px-2 py-4 sm:space-y-5 sm:px-5 sm:py-6">
       {/* Score & Breakdown Summary Card */}
-      <Card radius="2xl" className="bui-enter p-6" style={enterStyle(0)}>
+      <Card radius="2xl" className="bui-enter p-3.5 sm:p-6" style={enterStyle(0)}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <ProgressRing size={76} strokeWidth={6} percent={scoreRatioPct} tone={scoreTone}>
@@ -317,7 +317,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
           />
         </CardHeader>
 
-        <CardContent>
+        <CardContent className="px-2.5 pb-3.5 sm:px-5 sm:pb-5">
           {filteredReview.length === 0 ? (
             <EmptyState
               icon={CheckCircle2}
@@ -340,7 +340,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
                 return (
                   <div
                     key={q.id}
-                    className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
+                    className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-2.5 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
@@ -410,7 +410,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
                     )}
 
                     {q.explanation && (
-                      <div className="mt-2.5 rounded-lg border border-zinc-200/80 bg-white/80 px-3 py-2 text-xs leading-relaxed text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300">
+                      <div className="mt-2 rounded-lg border border-zinc-200/80 bg-white/80 px-2.5 py-2 text-xs leading-relaxed text-zinc-700 sm:mt-2.5 sm:px-3 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-300">
                         <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                           题目解析：
                         </span>
