@@ -80,6 +80,7 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
   onJumpToNote,
 }) => {
   const [showNoteDrawer, setShowNoteDrawer] = useState(false);
+  const [showDistDrawer, setShowDistDrawer] = useState(false);
 
   const isJudge = question.type === 'judge';
   const isInstant = question.type === 'single' || isJudge;
@@ -305,196 +306,194 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
           </p>
         )}
 
-        {telemetryStat && (
-          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-900/50">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <BarChart3
-                  aria-hidden="true"
-                  className="size-3.5 text-zinc-500 dark:text-zinc-400"
-                />
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">全站答题统计</span>
-                <Badge
-                  variant={
-                    telemetryStat.accuracy < 45
-                      ? 'danger'
-                      : telemetryStat.accuracy < 65
-                        ? 'warning'
-                        : telemetryStat.accuracy < 82
-                          ? 'subtle'
-                          : 'success'
-                  }
-                  size="sm"
-                >
-                  {telemetryStat.accuracy < 45
-                    ? '高危易错'
-                    : telemetryStat.accuracy < 65
-                      ? '偏难'
-                      : telemetryStat.accuracy < 82
-                        ? '中等'
-                        : '掌握度高'}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
-                <span>
-                  正确率{' '}
-                  <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    {telemetryStat.accuracy}%
-                  </strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>{telemetryStat.n} 人首答</span>
-                {telemetryStat.avgSec > 0 && (
+        {(telemetryStat || onVoteQuestion) && (
+          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800/80 dark:bg-zinc-900/45">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-zinc-600 tabular-nums dark:text-zinc-400">
+                {telemetryStat ? (
                   <>
-                    <span aria-hidden="true">·</span>
-                    <span>均时 {telemetryStat.avgSec}s</span>
+                    <BarChart3
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-zinc-400 dark:text-zinc-500"
+                    />
+                    <Badge
+                      variant={
+                        telemetryStat.accuracy < 45
+                          ? 'danger'
+                          : telemetryStat.accuracy < 65
+                            ? 'warning'
+                            : telemetryStat.accuracy < 82
+                              ? 'subtle'
+                              : 'success'
+                      }
+                      size="sm"
+                    >
+                      全站 {telemetryStat.accuracy}%
+                    </Badge>
+                    <span>{telemetryStat.n}人首答</span>
+                    {telemetryStat.avgSec > 0 && <span>· 均{telemetryStat.avgSec}s</span>}
+                    {telemetryStat.topTrap &&
+                      (() => {
+                        const rawTrapKey = telemetryStat.topTrap.key;
+                        const dispTrapKey = isJudge
+                          ? rawTrapKey === 'T'
+                            ? '对'
+                            : '错'
+                          : (shuffledView?.canonicalToDisplay[rawTrapKey] ?? rawTrapKey);
+                        const trapLabel =
+                          isShuffled && dispTrapKey !== rawTrapKey
+                            ? `${dispTrapKey}(原${rawTrapKey})`
+                            : dispTrapKey;
+                        return (
+                          <span className="font-medium text-amber-700 dark:text-amber-300">
+                            · {telemetryStat.topTrap.kind === 'missed' ? '易漏' : '易误'}{' '}
+                            {trapLabel} ({telemetryStat.topTrap.pct}%)
+                          </span>
+                        );
+                      })()}
+                    {telemetryStat.valueTier === 'gem' && (
+                      <Badge
+                        variant="success"
+                        size="sm"
+                        title={
+                          telemetryStat.valueReason
+                            ? VALUE_REASON_LABELS[telemetryStat.valueReason]
+                            : undefined
+                        }
+                        className="gap-0.5"
+                      >
+                        <Sparkles aria-hidden="true" className="size-2.5" />
+                        <span>好题 {telemetryStat.valueScore}分</span>
+                      </Badge>
+                    )}
+                    {telemetryStat.valueTier === 'low' && (
+                      <Badge
+                        variant="warning"
+                        size="sm"
+                        title={
+                          telemetryStat.valueReason
+                            ? VALUE_REASON_LABELS[telemetryStat.valueReason]
+                            : undefined
+                        }
+                      >
+                        低价值 {telemetryStat.valueScore}分
+                      </Badge>
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={showDistDrawer}
+                      onClick={() => setShowDistDrawer((v) => !v)}
+                      className={cn(
+                        'inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-200/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100',
+                        FOCUS_RING,
+                      )}
+                    >
+                      <span>{showDistDrawer ? '收起分布' : '选项分布'}</span>
+                      {showDistDrawer ? (
+                        <ChevronUp aria-hidden="true" className="size-3" />
+                      ) : (
+                        <ChevronDown aria-hidden="true" className="size-3" />
+                      )}
+                    </button>
                   </>
+                ) : (
+                  <span className="text-zinc-500 dark:text-zinc-400">
+                    {telemetryEnabled ? '题目质量评价' : '题目评价（本地保存）'}
+                  </span>
                 )}
               </div>
-            </div>
 
-            {telemetryStat.topTrap && (() => {
-              const rawTrapKey = telemetryStat.topTrap.key;
-              const dispTrapKey = isJudge
-                ? rawTrapKey === 'T'
-                  ? '对'
-                  : '错'
-                : (shuffledView?.canonicalToDisplay[rawTrapKey] ?? rawTrapKey);
-              const trapText =
-                isShuffled && dispTrapKey !== rawTrapKey
-                  ? `${dispTrapKey}（原 ${rawTrapKey}）`
-                  : dispTrapKey;
-              return (
-                <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  {telemetryStat.topTrap.kind === 'missed'
-                    ? `高频漏选：选项 ${trapText}（${telemetryStat.topTrap.pct}% 同学漏选）`
-                    : `最易误选：选项 ${trapText}（${telemetryStat.topTrap.pct}% 同学误选）`}
-                </p>
-              );
-            })()}
-
-            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
-              {activeOptions.map((opt) => {
-                const pct = telemetryStat.optionDist[opt.canonicalKey] ?? 0;
-                const isAnsOpt = question.answer.includes(opt.canonicalKey);
-                const optLabel = isJudge
-                  ? opt.canonicalKey === 'T'
-                    ? '对'
-                    : '错'
-                  : opt.displayKey;
-                const showOrig = isShuffled && opt.displayKey !== opt.canonicalKey;
-                return (
-                  <div key={opt.canonicalKey} className="space-y-0.5 text-[11px] tabular-nums">
-                    <div className="flex items-center justify-between text-zinc-600 dark:text-zinc-400">
-                      <span
-                        className={cn(
-                          'inline-flex items-center gap-1',
-                          isAnsOpt && 'font-semibold text-emerald-700 dark:text-emerald-400',
-                        )}
-                      >
-                        <span>{optLabel}</span>
-                        {showOrig && (
-                          <span className="bui-mono text-[10px] font-normal text-zinc-400 dark:text-zinc-500">
-                            原{opt.canonicalKey}
-                          </span>
-                        )}
-                      </span>
-                      <span>{pct}%</span>
-                    </div>
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-                      <div
-                        className={
-                          isAnsOpt
-                            ? 'h-full rounded-full bg-emerald-500 dark:bg-emerald-400'
-                            : 'h-full rounded-full bg-zinc-400 dark:bg-zinc-600'
-                        }
-                        style={{ width: `${Math.min(100, pct)}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {onVoteQuestion && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-white/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                题目质量评价
-              </span>
-              {telemetryStat?.valueTier === 'gem' ? (
-                <Badge variant="success" size="sm" className="gap-1">
-                  <Sparkles aria-hidden="true" className="size-3" />
-                  <span>
-                    绝世好题 · {telemetryStat.valueScore}分
-                    {telemetryStat.valueReason
-                      ? `（${VALUE_REASON_LABELS[telemetryStat.valueReason]}）`
-                      : ''}
-                  </span>
-                </Badge>
-              ) : telemetryStat?.valueTier === 'low' ? (
-                <Badge variant="warning" size="sm">
-                  低价值题 · {telemetryStat.valueScore}分
-                  {telemetryStat.valueReason
-                    ? `（${VALUE_REASON_LABELS[telemetryStat.valueReason]}）`
-                    : ''}
-                </Badge>
-              ) : telemetryStat?.valueScore !== undefined ? (
-                <Badge variant="subtle" size="sm">
-                  题目价值 {telemetryStat.valueScore} 分
-                </Badge>
-              ) : (
-                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {telemetryEnabled
-                    ? '数据积累中，你的评价将用于生成题目价值榜'
-                    : '匿名遥测已关闭，评价仅本地保存'}
-                </span>
-              )}
-              {(telemetryStat?.gemCount ?? 0) + (telemetryStat?.trashCount ?? 0) >= 3 && (
-                <span className="text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
-                  好题 {telemetryStat?.gemCount ?? 0} · 垃圾 {telemetryStat?.trashCount ?? 0}
-                </span>
+              {onVoteQuestion && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {(telemetryStat?.gemCount ?? 0) + (telemetryStat?.trashCount ?? 0) >= 3 && (
+                    <span className="hidden text-[10px] text-zinc-400 tabular-nums sm:inline dark:text-zinc-500">
+                      {telemetryStat?.gemCount ?? 0}赞 / {telemetryStat?.trashCount ?? 0}踩
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-pressed={userVote === 'gem'}
+                    title="标记为绝世好题"
+                    onClick={() =>
+                      onVoteQuestion(question.id, userVote === 'gem' ? 'none' : 'gem', graded)
+                    }
+                    className={cn(
+                      'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors duration-150',
+                      userVote === 'gem'
+                        ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950'
+                        : 'border-zinc-200 bg-white text-zinc-600 hover:border-emerald-300 hover:text-emerald-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-emerald-700 dark:hover:text-emerald-300',
+                      FOCUS_RING,
+                    )}
+                  >
+                    <ThumbsUp aria-hidden="true" className="size-3" />
+                    <span>好题</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={userVote === 'trash'}
+                    title="标记为低质/垃圾题"
+                    onClick={() =>
+                      onVoteQuestion(question.id, userVote === 'trash' ? 'none' : 'trash', graded)
+                    }
+                    className={cn(
+                      'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors duration-150',
+                      userVote === 'trash'
+                        ? 'border-rose-600 bg-rose-600 text-white dark:border-rose-500 dark:bg-rose-500 dark:text-white'
+                        : 'border-zinc-200 bg-white text-zinc-600 hover:border-rose-300 hover:text-rose-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-rose-700 dark:hover:text-rose-300',
+                      FOCUS_RING,
+                    )}
+                  >
+                    <ThumbsDown aria-hidden="true" className="size-3" />
+                    <span>垃圾</span>
+                  </button>
+                </div>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                aria-pressed={userVote === 'gem'}
-                onClick={() =>
-                  onVoteQuestion(question.id, userVote === 'gem' ? 'none' : 'gem', graded)
-                }
-                className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors duration-150',
-                  userVote === 'gem'
-                    ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950'
-                    : 'border-zinc-200 bg-white text-zinc-700 hover:border-emerald-300 hover:text-emerald-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-emerald-700 dark:hover:text-emerald-300',
-                  FOCUS_RING,
-                )}
-              >
-                <ThumbsUp aria-hidden="true" className="size-3" />
-                <span>绝世好题</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={userVote === 'trash'}
-                onClick={() =>
-                  onVoteQuestion(question.id, userVote === 'trash' ? 'none' : 'trash', graded)
-                }
-                className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors duration-150',
-                  userVote === 'trash'
-                    ? 'border-rose-600 bg-rose-600 text-white dark:border-rose-500 dark:bg-rose-500 dark:text-white'
-                    : 'border-zinc-200 bg-white text-zinc-700 hover:border-rose-300 hover:text-rose-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-rose-700 dark:hover:text-rose-300',
-                  FOCUS_RING,
-                )}
-              >
-                <ThumbsDown aria-hidden="true" className="size-3" />
-                <span>垃圾题</span>
-              </button>
-            </div>
+            {telemetryStat && showDistDrawer && (
+              <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-zinc-200/70 pt-2 sm:grid-cols-4 dark:border-zinc-800/80">
+                {activeOptions.map((opt) => {
+                  const pct = telemetryStat.optionDist[opt.canonicalKey] ?? 0;
+                  const isAnsOpt = question.answer.includes(opt.canonicalKey);
+                  const optLabel = isJudge
+                    ? opt.canonicalKey === 'T'
+                      ? '对'
+                      : '错'
+                    : opt.displayKey;
+                  const showOrig = isShuffled && opt.displayKey !== opt.canonicalKey;
+                  return (
+                    <div key={opt.canonicalKey} className="space-y-0.5 text-[11px] tabular-nums">
+                      <div className="flex items-center justify-between text-zinc-600 dark:text-zinc-400">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1',
+                            isAnsOpt && 'font-semibold text-emerald-700 dark:text-emerald-400',
+                          )}
+                        >
+                          <span>{optLabel}</span>
+                          {showOrig && (
+                            <span className="bui-mono text-[10px] font-normal text-zinc-400 dark:text-zinc-500">
+                              原{opt.canonicalKey}
+                            </span>
+                          )}
+                        </span>
+                        <span>{pct}%</span>
+                      </div>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
+                        <div
+                          className={
+                            isAnsOpt
+                              ? 'h-full rounded-full bg-emerald-500 dark:bg-emerald-400'
+                              : 'h-full rounded-full bg-zinc-400 dark:bg-zinc-600'
+                          }
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

@@ -1,4 +1,4 @@
-import { CheckCircle2, Flag, RotateCcw, Timer, XCircle } from 'lucide-react';
+import { CheckCircle2, Flag, Play, RotateCcw, Timer, XCircle } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { enterStyle } from '../../lib/motion';
 import { cn } from '../../lib/utils';
@@ -28,6 +28,7 @@ interface MockReportViewProps {
   multiplePoints?: number;
   onBackToLobby: () => void;
   onRestartExam: () => void;
+  onRedrillWrong?: (wrongQuestions: Question[]) => void;
 }
 
 export const MockReportView: React.FC<MockReportViewProps> = ({
@@ -37,6 +38,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
   multiplePoints = 2.5,
   onBackToLobby,
   onRestartExam,
+  onRedrillWrong,
 }) => {
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>(() =>
     report.items.some((i) => i.userAnswer.length > 0 && !i.isCorrect) ? 'wrong' : 'all',
@@ -64,6 +66,14 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
   const answeredWrongCount = report.items.filter(
     (i) => i.userAnswer.length > 0 && !i.isCorrect,
   ).length;
+  const wrongQuestions = useMemo(
+    () =>
+      reportQuestions.filter((q) => {
+        const it = itemById.get(q.id);
+        return Boolean(it && it.userAnswer.length > 0 && !it.isCorrect);
+      }),
+    [reportQuestions, itemById],
+  );
   const unansweredCount = report.items.filter((i) => i.userAnswer.length === 0).length;
   const flaggedCount = report.items.filter((i) => i.flagged).length;
   const multipleCount = reportQuestions.filter((q) => q.type === 'multiple').length;
@@ -177,7 +187,17 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {wrongQuestions.length > 0 && onRedrillWrong && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onRedrillWrong(wrongQuestions)}
+              >
+                <Play aria-hidden="true" className="size-3.5 fill-current" />
+                <span>重刷本卷错题 ({wrongQuestions.length})</span>
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={onBackToLobby}>
               返回大厅
             </Button>

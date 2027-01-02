@@ -67,6 +67,14 @@ interface MockLobbyProps {
   onResetExcludedChapters?: () => void;
   onStartExam: () => void;
   onOpenHistory: (rec: MockExamRecord) => void;
+  pendingDraft?: {
+    answeredCount: number;
+    totalCount: number;
+    remainingSec: number;
+    sourceLabel: string;
+  } | null;
+  onResumeDraft?: () => void;
+  onDiscardDraft?: () => void;
 }
 
 export const MockLobby: React.FC<MockLobbyProps> = ({
@@ -103,6 +111,9 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
   onResetExcludedChapters,
   onStartExam,
   onOpenHistory,
+  pendingDraft,
+  onResumeDraft,
+  onDiscardDraft,
 }) => {
   const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
@@ -174,6 +185,29 @@ export const MockLobby: React.FC<MockLobbyProps> = ({
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 px-3 py-6 sm:px-6 sm:py-10">
+      {pendingDraft && onResumeDraft && onDiscardDraft && (
+        <InlineAlert
+          tone="warning"
+          title={`检测到未交卷的全真模考（${pendingDraft.sourceLabel}）`}
+          description={
+            pendingDraft.remainingSec > 0
+              ? `已作答 ${pendingDraft.answeredCount}/${pendingDraft.totalCount} 题，剩余时间 ${formatCountdown(pendingDraft.remainingSec)}。意外刷新或切出应用不会丢失进度。`
+              : `已作答 ${pendingDraft.answeredCount}/${pendingDraft.totalCount} 题，考场计时已结束；点击继续可立即交卷结算。`
+          }
+          action={
+            <>
+              <Button size="xs" onClick={onResumeDraft}>
+                <Play aria-hidden="true" className="size-3 fill-current" />
+                <span>{pendingDraft.remainingSec > 0 ? '继续作答' : '恢复并交卷'}</span>
+              </Button>
+              <Button variant="ghost" size="xs" onClick={onDiscardDraft}>
+                放弃草稿
+              </Button>
+            </>
+          }
+        />
+      )}
+
       <Card radius="3xl" className="bui-enter p-6 text-center sm:p-8" style={enterStyle(0)}>
         <div className="flex justify-center">
           <StatusPill tone="neutral" dot>

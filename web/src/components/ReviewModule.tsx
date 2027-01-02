@@ -897,9 +897,16 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       label="错题分类切换"
                     />
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      className="flex flex-wrap items-center gap-2"
+                      title={
+                        wrongBookMode === 'spaced'
+                          ? '自动归档：做错题目永不删除，跨 30 分钟连对 2 次转入「已掌握」'
+                          : '手动掌握：已进入「待攻克」的错题绝不自动转出，需手动标为已掌握'
+                      }
+                    >
                       <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                        归档方式
+                        归档
                       </span>
                       <FloatingButtonGroup
                         size="sm"
@@ -913,12 +920,6 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       />
                     </div>
                   </div>
-
-                  <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                    {wrongBookMode === 'spaced'
-                      ? '自动归档：做错过的问题永不删除；跨 30 分钟连对 2 次将转入「已掌握」，考前可随时全量复盘。'
-                      : '手动掌握：已进入「待攻克」的错题绝不自动转出，需由你手动点击「标为已掌握」归档。'}
-                  </p>
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-zinc-200/70 pt-3 dark:border-zinc-800/80">
                     <div className="flex flex-wrap items-center gap-2">

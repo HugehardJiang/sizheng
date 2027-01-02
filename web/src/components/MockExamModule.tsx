@@ -10,10 +10,14 @@ import type {
   ChapterMeta,
   CourseId,
   CuratedBankSpec,
+  DisputedQuestionInfo,
   MockExamItemResult,
   MockExamRecord,
   Question,
   QuestionRecord,
+  QuestionTelemetryStat,
+  QuestionVote,
+  SectionNote,
   TelemetryAnswerMeta,
 } from '../types';
 import {
@@ -34,10 +38,14 @@ import { createShuffleSeed, getShuffledOptions } from '../utils/optionShuffle';
 import { playMilestoneSound, playSoftClick } from '../utils/sound';
 import {
   type CustomMockSpec,
+  type MockExamDraft,
   clampCustomMockSpec,
+  clearMockExamDraft,
   loadCustomMockSpec,
+  loadMockExamDraft,
   loadMockPriorityMode,
   saveCustomMockSpec,
+  saveMockExamDraft,
   saveMockPriorityMode,
 } from '../utils/storage';
 import {
@@ -55,6 +63,8 @@ import { MockAnswerSheet } from './mock/MockAnswerSheet';
 import { MockLobby } from './mock/MockLobby';
 import { MockReportView } from './mock/MockReportView';
 import { formatCountdown, getMockSourceOptions } from './mock/mockConstants';
+import { PracticeView } from './PracticeView';
+import type { GradedState } from './practice/PracticeFeedback';
 
 interface MockExamModuleProps {
   courseId: CourseId;
@@ -63,14 +73,39 @@ interface MockExamModuleProps {
   banks: BankMeta[];
   chapters: ChapterMeta[];
   questions: Question[];
+  notesMap?: Record<string, SectionNote>;
+  telemetryMap?: Record<string, QuestionTelemetryStat>;
+  questionVotes?: Record<string, QuestionVote>;
+  telemetryEnabled?: boolean;
+  disputedMap?: Record<string, DisputedQuestionInfo>;
   records: Record<string, QuestionRecord>;
   examHistory: MockExamRecord[];
   soundEnabled: boolean;
+  autoAdvance?: boolean;
+  onToggleAutoAdvance?: () => void;
   shuffleOptions?: boolean;
   onToggleShuffleOptions?: () => void;
   onCelebrate: () => void;
   onFinishExam: (record: MockExamRecord) => void;
   onTelemetryAnswers?: (items: TelemetryAnswerMeta[]) => void;
+  onRecordAnswer?: (
+    questionId: string,
+    isCorrect: boolean,
+    durationSec: number,
+    comboAfterAnswer?: number,
+  ) => {
+    removedFromWrongBook: boolean;
+    awaitingSpacedConfirm?: boolean;
+    spacedRemainingMin?: number;
+    record: QuestionRecord;
+  };
+  onTelemetryAnswer?: (meta: TelemetryAnswerMeta) => void;
+  onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
+  onToggleBookmark?: (questionId: string) => void;
+  onMarkWrongMastered?: (questionId: string) => void;
+  onJumpToNote?: (sectionId: string, pointId?: string) => void;
+  renderFeedbackAction?: (question: Question) => React.ReactNode;
+  renderFeedbackFooter?: (question: Question) => React.ReactNode;
   excludedChapterIds?: readonly string[];
   excludedSectionIds?: readonly string[];
   onToggleExcludeChapter?: (chapterId: string) => void;
@@ -79,7 +114,7 @@ interface MockExamModuleProps {
   onExamActiveChange?: (active: boolean) => void;
 }
 
-type ExamPhase = 'lobby' | 'running' | 'report';
+type ExamPhase = 'lobby' | 'running' | 'report' | 'redrill';
 
 export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
   ({
@@ -89,14 +124,29 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     banks,
     chapters,
     questions,
+    notesMap,
+    telemetryMap,
+    questionVotes,
+    telemetryEnabled = true,
+    disputedMap,
     records,
     examHistory,
     soundEnabled,
+    autoAdvance = false,
+    onToggleAutoAdvance,
     shuffleOptions = false,
     onToggleShuffleOptions,
     onCelebrate,
     onFinishExam,
     onTelemetryAnswers,
+    onRecordAnswer,
+    onTelemetryAnswer,
+    onVoteQuestion,
+    onToggleBookmark,
+    onMarkWrongMastered,
+    onJumpToNote,
+    renderFeedbackAction,
+    renderFeedbackFooter,
     excludedChapterIds,
     excludedSectionIds,
     onToggleExcludeChapter,
@@ -204,13 +254,19 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     const [flagged, setFlagged] = useState<Record<string, boolean>>({});
     const [currentIndex, setCurrentIndex] = useState(0);
     const [remainingSec, setRemainingSec] = useState(durationLimitSec);
+    const [activeDurationLimitSec, setActiveDurationLimitSec] = useState(durationLimitSec);
     const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
     const closeConfirmSubmit = useCallback(() => setConfirmSubmitOpen(false), []);
     const [sheetDrawerOpen, setSheetDrawerOpen] = useState(false);
     const closeSheetDrawer = useCallback(() => setSheetDrawerOpen(false), []);
     const [activeReport, setActiveReport] = useState<MockExamRecord | null>(null);
     const [reportQuestions, setReportQuestions] = useState<Question[]>([]);
+    const [redrillQuestions, setRedrillQuestions] = useState<Question[]>([]);
     const [examShuffleSeed, setExamShuffleSeed] = useState<number>(() => createShuffleSeed());
+    const [savedDraft, setSavedDraft] = useState<MockExamDraft | null>(() =>
+      loadMockExamDraft(courseId),
+    );
+    const [lobbyNowMs, setLobbyNowMs] = useState<number>(() => Date.now());
 
     const questionMap = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -289,7 +345,10 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         examDeadlineMsRef.current > 0
           ? Math.max(0, Math.ceil((examDeadlineMsRef.current - Date.now()) / 1000))
           : rem;
-      const usedSec = Math.max(1, Math.min(durationLimitSec, durationLimitSec - actualRem));
+      const usedSec = Math.max(
+        1,
+        Math.min(activeDurationLimitSec, activeDurationLimitSec - actualRem),
+      );
       let singleTotal = 0;
       let singleCorrect = 0;
       let multipleTotal = 0;
@@ -338,7 +397,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         sourceLabel: srcMeta?.label ?? src,
         createdAt: Date.now(),
         durationUsedSec: usedSec,
-        totalLimitSec: durationLimitSec,
+        totalLimitSec: activeDurationLimitSec,
         singleTotal,
         singleCorrect,
         multipleTotal,
@@ -362,6 +421,8 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           tabHidden: Boolean(tabHiddenRef.current[it.questionId]),
         }));
 
+      clearMockExamDraft(courseId);
+      setSavedDraft(null);
       setConfirmSubmitOpen(false);
       setActiveReport(record);
       setReportQuestions(qs);
@@ -381,7 +442,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     }, [
       chapters,
       courseId,
-      durationLimitSec,
+      activeDurationLimitSec,
       multiplePoints,
       singlePoints,
       sourceOptions,
@@ -390,6 +451,94 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       soundEnabled,
       onCelebrate,
     ]);
+
+    // Auto-persist in-progress exam draft so mobile refresh / background tab eviction never wipes progress.
+    useEffect(() => {
+      if (phase !== 'running' || finalizedRef.current || examQuestions.length === 0) return;
+      saveMockExamDraft({
+        version: 1,
+        courseId,
+        examSource: effectiveExamSource,
+        questionIds: examQuestions.map((q) => q.id),
+        answers,
+        flagged,
+        currentIndex,
+        deadlineMs: examDeadlineMsRef.current,
+        durationLimitSec: activeDurationLimitSec,
+        shuffleSeed: examShuffleSeed,
+        composition: examComposition,
+        savedAtMs: Date.now(),
+      });
+    }, [
+      phase,
+      courseId,
+      effectiveExamSource,
+      examQuestions,
+      answers,
+      flagged,
+      currentIndex,
+      activeDurationLimitSec,
+      examShuffleSeed,
+      examComposition,
+    ]);
+
+    // Refresh lobby remaining-time badge every 5s when a pending draft exists.
+    useEffect(() => {
+      if (phase !== 'lobby' || !savedDraft) return undefined;
+      const id = window.setInterval(() => setLobbyNowMs(Date.now()), 5000);
+      return () => window.clearInterval(id);
+    }, [phase, savedDraft]);
+
+    const resolvedDraftQuestions = useMemo(() => {
+      if (!savedDraft) return [];
+      return savedDraft.questionIds
+        .map((id) => questionMap.get(id))
+        .filter((q): q is Question => Boolean(q));
+    }, [savedDraft, questionMap]);
+
+    const pendingDraftBanner = useMemo(() => {
+      if (!savedDraft || resolvedDraftQuestions.length === 0) return null;
+      const answeredCount = resolvedDraftQuestions.filter(
+        (q) => (savedDraft.answers[q.id]?.length ?? 0) > 0,
+      ).length;
+      const rem = Math.max(0, Math.ceil((savedDraft.deadlineMs - lobbyNowMs) / 1000));
+      const srcMeta = sourceOptions.find((s) => s.id === savedDraft.examSource);
+      return {
+        answeredCount,
+        totalCount: resolvedDraftQuestions.length,
+        remainingSec: rem,
+        sourceLabel: srcMeta?.label ?? savedDraft.examSource,
+      };
+    }, [savedDraft, resolvedDraftQuestions, lobbyNowMs, sourceOptions]);
+
+    const handleResumeDraft = useCallback(() => {
+      if (!savedDraft || resolvedDraftQuestions.length === 0) return;
+      timeSpentMsRef.current = {};
+      optionChangedCountRef.current = {};
+      tabHiddenRef.current = {};
+      activeQuestionIdRef.current = null;
+      activeStartedAtMsRef.current = 0;
+      finalizedRef.current = false;
+      examDeadlineMsRef.current = savedDraft.deadlineMs;
+      setExamSource(savedDraft.examSource as MockExamSource);
+      setExamComposition(savedDraft.composition ?? null);
+      setExamQuestions(resolvedDraftQuestions);
+      setAnswers(savedDraft.answers);
+      setFlagged(savedDraft.flagged);
+      setCurrentIndex(
+        Math.max(0, Math.min(resolvedDraftQuestions.length - 1, savedDraft.currentIndex)),
+      );
+      setActiveDurationLimitSec(savedDraft.durationLimitSec);
+      setRemainingSec(Math.max(0, Math.ceil((savedDraft.deadlineMs - Date.now()) / 1000)));
+      setExamShuffleSeed(savedDraft.shuffleSeed || createShuffleSeed());
+      setConfirmSubmitOpen(false);
+      setPhase('running');
+    }, [savedDraft, resolvedDraftQuestions]);
+
+    const handleDiscardDraft = useCallback(() => {
+      clearMockExamDraft(courseId);
+      setSavedDraft(null);
+    }, [courseId]);
 
     // Notify parent & protect against accidental tab reload while exam is running
     useEffect(() => {
@@ -524,7 +673,10 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       activeQuestionIdRef.current = null;
       activeStartedAtMsRef.current = 0;
       finalizedRef.current = false;
+      clearMockExamDraft(courseId);
+      setSavedDraft(null);
       examDeadlineMsRef.current = Date.now() + durationLimitSec * 1000;
+      setActiveDurationLimitSec(durationLimitSec);
       setExamShuffleSeed(createShuffleSeed());
       setExamComposition(generated.composition ?? null);
       setExamQuestions(generated.questions);
@@ -669,6 +821,9 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           onResetExcludedChapters={onResetExcludedChapters}
           onStartExam={startNewExam}
           onOpenHistory={openHistoryReport}
+          pendingDraft={pendingDraftBanner}
+          onResumeDraft={handleResumeDraft}
+          onDiscardDraft={handleDiscardDraft}
         />
       );
     }
@@ -995,6 +1150,41 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
       );
     }
 
+    if (phase === 'redrill' && redrillQuestions.length > 0 && onRecordAnswer && onToggleBookmark) {
+      return (
+        <div className="mx-auto max-w-3xl px-2.5 py-4 sm:px-6 sm:py-6">
+          <PracticeView
+            title={`模考错题重刷（${redrillQuestions.length} 题）`}
+            questions={redrillQuestions}
+            records={records}
+            notesMap={notesMap}
+            telemetryMap={telemetryMap}
+            questionVotes={questionVotes}
+            telemetryEnabled={telemetryEnabled}
+            disputedMap={disputedMap}
+            renderFeedbackAction={renderFeedbackAction}
+            renderFeedbackFooter={renderFeedbackFooter}
+            source="wrong_book"
+            wrongBookMode={true}
+            soundEnabled={soundEnabled}
+            autoAdvance={autoAdvance}
+            onToggleAutoAdvance={onToggleAutoAdvance}
+            shuffleOptions={shuffleOptions}
+            onToggleShuffleOptions={onToggleShuffleOptions}
+            onCelebrate={onCelebrate}
+            onRecordAnswer={onRecordAnswer}
+            onTelemetryAnswer={onTelemetryAnswer}
+            onVoteQuestion={onVoteQuestion}
+            onToggleBookmark={onToggleBookmark}
+            onMarkWrongMastered={onMarkWrongMastered}
+            onJumpToNote={onJumpToNote}
+            exitLabel="返回模考报告"
+            onExit={() => setPhase('report')}
+          />
+        </div>
+      );
+    }
+
     if (phase === 'report' && activeReport) {
       return (
         <MockReportView
@@ -1003,8 +1193,21 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
           reportQuestions={reportQuestions}
           singlePoints={singlePoints}
           multiplePoints={multiplePoints}
-          onBackToLobby={() => setPhase('lobby')}
+          onBackToLobby={() => {
+            setSavedDraft(loadMockExamDraft(courseId));
+            setLobbyNowMs(Date.now());
+            setPhase('lobby');
+          }}
           onRestartExam={startNewExam}
+          onRedrillWrong={
+            onRecordAnswer && onToggleBookmark
+              ? (wrongQs) => {
+                  if (wrongQs.length === 0) return;
+                  setRedrillQuestions(wrongQs);
+                  setPhase('redrill');
+                }
+              : undefined
+          }
         />
       );
     }

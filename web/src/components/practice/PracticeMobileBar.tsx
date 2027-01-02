@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Bookmark } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, Grid2X2 } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
@@ -10,8 +10,11 @@ interface PracticeMobileBarProps {
   isInstant: boolean;
   isGraded: boolean;
   draftCount: number;
+  currentNumber?: number;
+  totalCount?: number;
   isBookmarked?: boolean;
   onToggleBookmark?: () => void;
+  onOpenNavGrid?: () => void;
   onPrev: () => void;
   onNext: () => void;
   onSubmitMulti: () => void;
@@ -23,14 +26,17 @@ export const PracticeMobileBar: React.FC<PracticeMobileBarProps> = ({
   isInstant,
   isGraded,
   draftCount,
+  currentNumber,
+  totalCount,
   isBookmarked = false,
   onToggleBookmark,
+  onOpenNavGrid,
   onPrev,
   onNext,
   onSubmitMulti,
 }) => {
   const bar = (
-    <div className="fixed inset-x-0 bottom-0 z-20 flex items-center gap-2 border-t border-zinc-200 bg-white/95 px-3 pt-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:hidden dark:border-zinc-800 dark:bg-zinc-950/95">
+    <div className="fixed inset-x-0 bottom-0 z-20 flex items-center gap-1.5 border-t border-zinc-200 bg-white/95 px-3 pt-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:hidden dark:border-zinc-800 dark:bg-zinc-950/95">
       {onToggleBookmark && (
         <Button
           variant="outline"
@@ -56,11 +62,26 @@ export const PracticeMobileBar: React.FC<PracticeMobileBarProps> = ({
         size="default"
         disabled={isFirst}
         onClick={onPrev}
-        className="min-h-[42px] flex-1 touch-manipulation gap-1 text-xs"
+        className="min-h-[42px] flex-1 touch-manipulation gap-1 px-2 text-xs"
       >
         <ArrowLeft aria-hidden="true" className="size-3.5" />
         <span>上一题</span>
       </Button>
+
+      {onOpenNavGrid && currentNumber !== undefined && totalCount !== undefined && totalCount > 1 && (
+        <Button
+          variant="outline"
+          size="default"
+          aria-label="打开题号导航"
+          onClick={onOpenNavGrid}
+          className="min-h-[42px] shrink-0 touch-manipulation gap-1 px-2.5 text-xs tabular-nums"
+        >
+          <Grid2X2 aria-hidden="true" className="size-3.5" />
+          <span>
+            {currentNumber}/{totalCount}
+          </span>
+        </Button>
+      )}
 
       {!isInstant && !isGraded ? (
         <Button
@@ -68,18 +89,18 @@ export const PracticeMobileBar: React.FC<PracticeMobileBarProps> = ({
           size="default"
           disabled={draftCount === 0}
           onClick={onSubmitMulti}
-          className="min-h-[42px] flex-[2] touch-manipulation text-xs font-semibold tabular-nums"
+          className="min-h-[42px] flex-[1.5] touch-manipulation px-2.5 text-xs font-semibold tabular-nums"
         >
-          提交答案 ({draftCount}项)
+          提交 ({draftCount}项)
         </Button>
       ) : (
         <Button
           variant="default"
           size="default"
           onClick={onNext}
-          className="min-h-[42px] flex-[2] touch-manipulation gap-1 text-xs font-semibold"
+          className="min-h-[42px] flex-[1.5] touch-manipulation gap-1 px-2.5 text-xs font-semibold"
         >
-          <span>{isLast ? '完成本组' : '下一题'}</span>
+          <span>{isLast ? '完成' : '下一题'}</span>
           <ArrowRight aria-hidden="true" className="size-3.5" />
         </Button>
       )}

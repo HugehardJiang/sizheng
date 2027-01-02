@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { EASE_OUT, FOCUS_RING } from '../lib/motion';
 import { cn } from '../lib/utils';
 import type {
@@ -78,6 +78,7 @@ interface VaultModuleProps {
   onTelemetryAnswer?: (meta: TelemetryAnswerMeta) => void;
   onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
   onToggleBookmark: (questionId: string) => void;
+  onQuizActiveChange?: (active: boolean) => void;
   onLock: () => void;
   disputedMap?: Record<string, DisputedQuestionInfo>;
   renderFeedbackAction?: (question: Question) => React.ReactNode;
@@ -175,6 +176,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
     onTelemetryAnswer,
     onVoteQuestion,
     onToggleBookmark,
+    onQuizActiveChange,
     onLock,
     disputedMap,
     renderFeedbackAction,
@@ -206,6 +208,11 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
       title: string;
       questions: Question[];
     } | null>(null);
+
+    useEffect(() => {
+      onQuizActiveChange?.(Boolean(activeQuiz));
+      return () => onQuizActiveChange?.(false);
+    }, [activeQuiz, onQuizActiveChange]);
 
     // Mode-specific toggles
     const [clozeMode, setClozeMode] = useState(false);

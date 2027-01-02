@@ -189,6 +189,68 @@ export function searchQuestions(
   return matches;
 }
 
+export interface NotePointSearchHit {
+  chapterId: string;
+  chapterTitle: string;
+  sectionId: string;
+  sectionTitle: string;
+  pointId: string;
+  heading: string;
+  plainContent: string;
+}
+
+/**
+ * Search across all section knowledge notes (stripping {{cloze}} delimiters so terms spanning clozes still match).
+ * Matches in point headings are prioritized ahead of body-only matches.
+ */
+export function searchNotePoints(
+  chapters: readonly ChapterMeta[],
+  notesMap: Record<string, SectionNote>,
+  keyword: string,
+  limit = 40,
+): NotePointSearchHit[] {
+  const terms = keyword.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [];
+
+  const headingHits: NotePointSearchHit[] = [];
+  const bodyHits: NotePointSearchHit[] = [];
+
+  for (const ch of chapters) {
+    for (const sec of ch.sections) {
+      const note = notesMap[sec.id];
+      if (!note || !note.points || note.points.length === 0) continue;
+      const mnemonicsText = (note.mnemonics ?? []).join(' ');
+
+      for (const pt of note.points) {
+        const plainContent = pt.content.replace(/\{\{|\}\}/g, '');
+        const headingLower = pt.heading.toLowerCase();
+        const fullLower =
+          `${pt.heading}\n${plainContent}\n${sec.title}\n${ch.title}\n${mnemonicsText}`.toLowerCase();
+
+        if (!terms.every((t) => fullLower.includes(t))) continue;
+
+        const hit: NotePointSearchHit = {
+          chapterId: ch.id,
+          chapterTitle: ch.title,
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          pointId: pt.id,
+          heading: pt.heading,
+          plainContent,
+        };
+
+        if (terms.some((t) => headingLower.includes(t))) {
+          headingHits.push(hit);
+        } else {
+          bodyHits.push(hit);
+        }
+      }
+    }
+  }
+
+  return [...headingHits, ...bodyHits].slice(0, limit);
+}
+
 export interface WeakSectionStat {
   sectionId: string;
   chapterTitle: string;

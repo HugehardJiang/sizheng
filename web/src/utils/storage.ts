@@ -15,6 +15,7 @@ import {
   saveCoursePrefs,
   saveCourseVaultKey,
 } from '../db/progressStore';
+import type { MockExamComposition } from './examGenerator';
 import type {
   BackupPayload,
   BankFilter,
@@ -55,6 +56,7 @@ export const STORAGE_KEYS = {
   COMMUNITY_PROMPT_SEEN: 'sizheng_v1_qq_group_1140860209_seen',
   MOCK_PRIORITY_MODE: 'sizheng_v1_mock_priority_mode',
   MOCK_CUSTOM_CONFIG: 'sizheng_v1_mock_custom_config',
+  MOCK_DRAFT: 'sizheng_v1_mock_draft',
   REVIEW_BANK_FILTER: 'sizheng_v1_review_bank_filter',
 } as const;
 
@@ -891,6 +893,90 @@ export function saveCustomMockSpec(courseId: CourseId, spec: CustomMockSpec | nu
   }
   map[courseId] = spec;
   safeWriteJson(STORAGE_KEYS.MOCK_CUSTOM_CONFIG, map);
+}
+
+export interface MockExamDraft {
+  version: 1;
+  courseId: CourseId;
+  examSource: string;
+  questionIds: string[];
+  answers: Record<string, string[]>;
+  flagged: Record<string, boolean>;
+  currentIndex: number;
+  deadlineMs: number;
+  durationLimitSec: number;
+  shuffleSeed: number;
+  composition: MockExamComposition | null;
+  savedAtMs: number;
+}
+
+const MOCK_DRAFT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function loadMockExamDraft(courseId: CourseId, now = Date.now()): MockExamDraft | null {
+  const map = safeReadJson<Record<string, Partial<MockExamDraft>>>(STORAGE_KEYS.MOCK_DRAFT, {});
+  const raw = map[courseId];
+  if (!raw || typeof raw !== 'object' || raw.version !== 1) return null;
+  if (!Array.isArray(raw.questionIds) || raw.questionIds.length === 0) return null;
+  if (typeof raw.deadlineMs !== 'number' || !Number.isFinite(raw.deadlineMs)) return null;
+  if (typeof raw.savedAtMs !== 'number' || now - raw.savedAtMs > MOCK_DRAFT_MAX_AGE_MS) {
+    return null;
+  }
+  const cleanIds = raw.questionIds.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  if (cleanIds.length === 0) return null;
+
+  const cleanAnswers: Record<string, string[]> = {};
+  if (raw.answers && typeof raw.answers === 'object') {
+    for (const [qid, vals] of Object.entries(raw.answers)) {
+      if (Array.isArray(vals)) {
+        const list = vals.filter((v): v is string => typeof v === 'string');
+        if (list.length > 0) cleanAnswers[qid] = list;
+      }
+    }
+  }
+  const cleanFlagged: Record<string, boolean> = {};
+  if (raw.flagged && typeof raw.flagged === 'object') {
+    for (const [qid, val] of Object.entries(raw.flagged)) {
+      if (val === true) cleanFlagged[qid] = true;
+    }
+  }
+
+  return {
+    version: 1,
+    courseId,
+    examSource: typeof raw.examSource === 'string' && raw.examSource ? raw.examSource : 'all_dedup',
+    questionIds: cleanIds,
+    answers: cleanAnswers,
+    flagged: cleanFlagged,
+    currentIndex:
+      typeof raw.currentIndex === 'number' && Number.isFinite(raw.currentIndex)
+        ? Math.max(0, Math.min(cleanIds.length - 1, Math.floor(raw.currentIndex)))
+        : 0,
+    deadlineMs: raw.deadlineMs,
+    durationLimitSec:
+      typeof raw.durationLimitSec === 'number' && raw.durationLimitSec > 0
+        ? Math.round(raw.durationLimitSec)
+        : 30 * 60,
+    shuffleSeed:
+      typeof raw.shuffleSeed === 'number' && Number.isFinite(raw.shuffleSeed)
+        ? raw.shuffleSeed >>> 0
+        : 0,
+    composition: raw.composition ?? null,
+    savedAtMs: raw.savedAtMs,
+  };
+}
+
+export function saveMockExamDraft(draft: MockExamDraft): void {
+  const map = safeReadJson<Record<string, MockExamDraft>>(STORAGE_KEYS.MOCK_DRAFT, {});
+  map[draft.courseId] = draft;
+  safeWriteJson(STORAGE_KEYS.MOCK_DRAFT, map);
+}
+
+export function clearMockExamDraft(courseId: CourseId): void {
+  const map = safeReadJson<Record<string, MockExamDraft>>(STORAGE_KEYS.MOCK_DRAFT, {});
+  if (courseId in map) {
+    delete map[courseId];
+    safeWriteJson(STORAGE_KEYS.MOCK_DRAFT, map);
+  }
 }
 
 export function loadReviewBankFilter(courseId: CourseId): BankFilter {

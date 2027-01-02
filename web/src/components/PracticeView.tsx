@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FileQuestion,
   Flame,
+  SlidersHorizontal,
   Timer,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -33,7 +34,16 @@ import {
   mapCanonicalKeysToDisplay,
 } from '../utils/optionShuffle';
 import { playCorrectSound, playMilestoneSound, playWrongSound } from '../utils/sound';
-import { Badge, Button, Card, EmptyState, RollingNumber, StatusPill, SwitchPill } from './bui';
+import {
+  Badge,
+  Button,
+  Card,
+  Drawer,
+  EmptyState,
+  RollingNumber,
+  StatusPill,
+  SwitchPill,
+} from './bui';
 import { type GradedState, PracticeFeedback } from './practice/PracticeFeedback';
 import { PracticeMobileBar } from './practice/PracticeMobileBar';
 import { PracticeSummary } from './practice/PracticeSummary';
@@ -167,14 +177,35 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
   const [draftMultiById, setDraftMultiById] = useState<Record<string, string[]>>({});
   const [gradedMap, setGradedMap] = useState<Record<string, GradedState>>({});
   const [showNavGrid, setShowNavGrid] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [finished, setFinished] = useState(false);
   const [combo, setCombo] = useState(0);
   const [floatBadge, setFloatBadge] = useState<{ id: number; text: string } | null>(null);
   const [shuffleSeed, setShuffleSeed] = useState<number>(() => createShuffleSeed());
 
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const prefsPopoverRef = useRef<HTMLDivElement | null>(null);
   const autoAdvanceSwitchId = useId();
   const shuffleOptionsSwitchId = useId();
+
+  useEffect(() => {
+    if (!prefsOpen) return undefined;
+    const onPointerDown = (e: MouseEvent) => {
+      if (prefsPopoverRef.current && !prefsPopoverRef.current.contains(e.target as Node)) {
+        setPrefsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPrefsOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [prefsOpen]);
 
   const currentQuestion = questions[currentIndex];
   const currentGraded = currentQuestion ? gradedMap[currentQuestion.id] : undefined;
@@ -574,45 +605,96 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
               </span>
             )}
 
-            {onToggleShuffleOptions && (
-              <div
-                title="开启后：单选/多选选项随机排序，防止靠位置记忆（判断题和含“以上都是”项自动保持逻辑顺序）"
-                className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 dark:border-zinc-800 dark:bg-zinc-900"
-              >
-                <label
-                  htmlFor={shuffleOptionsSwitchId}
-                  className="cursor-pointer select-none whitespace-nowrap text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                >
-                  选项乱序
-                </label>
-                <SwitchPill
-                  id={shuffleOptionsSwitchId}
-                  size="sm"
-                  checked={shuffleOptions}
-                  onCheckedChange={() => onToggleShuffleOptions()}
-                />
-              </div>
-            )}
+            {(onToggleShuffleOptions || onToggleAutoAdvance) && (() => {
+              const activePrefCount =
+                (onToggleShuffleOptions && shuffleOptions ? 1 : 0) +
+                (onToggleAutoAdvance && autoAdvance ? 1 : 0);
+              return (
+                <div ref={prefsPopoverRef} className="relative">
+                  <button
+                    type="button"
+                    aria-label="刷题偏好设置"
+                    aria-expanded={prefsOpen}
+                    title="刷题偏好（选项乱序 / 自动连刷）"
+                    onClick={() => setPrefsOpen((v) => !v)}
+                    className={cn(
+                      'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors duration-150',
+                      activePrefCount > 0
+                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100',
+                      FOCUS_RING,
+                    )}
+                  >
+                    <SlidersHorizontal aria-hidden="true" className="size-3 shrink-0" />
+                    <span className="hidden sm:inline">偏好</span>
+                    {activePrefCount > 0 && (
+                      <span
+                        className={cn(
+                          'inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums',
+                          'bg-white/20 text-white dark:bg-zinc-950/15 dark:text-zinc-950',
+                        )}
+                      >
+                        {activePrefCount}
+                      </span>
+                    )}
+                  </button>
 
-            {onToggleAutoAdvance && (
-              <div
-                title="开启后：单选/判断答对时停留 0.5 秒自动跳下一题，答错则停住看解析"
-                className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 dark:border-zinc-800 dark:bg-zinc-900"
-              >
-                <label
-                  htmlFor={autoAdvanceSwitchId}
-                  className="cursor-pointer select-none whitespace-nowrap text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
-                >
-                  自动连刷
-                </label>
-                <SwitchPill
-                  id={autoAdvanceSwitchId}
-                  size="sm"
-                  checked={autoAdvance}
-                  onCheckedChange={() => onToggleAutoAdvance()}
-                />
-              </div>
-            )}
+                  {prefsOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="刷题偏好设置"
+                      className="bui-enter absolute top-full right-0 z-30 mt-2 w-64 space-y-2.5 rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xl dark:border-zinc-800 dark:bg-zinc-950"
+                    >
+                      <div className="text-[11px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                        刷题偏好
+                      </div>
+                      {onToggleShuffleOptions && (
+                        <div className="flex items-start justify-between gap-3">
+                          <label
+                            htmlFor={shuffleOptionsSwitchId}
+                            className="cursor-pointer select-none"
+                          >
+                            <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                              选项乱序
+                            </div>
+                            <div className="mt-0.5 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
+                              单选/多选随机排布，防位置记忆
+                            </div>
+                          </label>
+                          <SwitchPill
+                            id={shuffleOptionsSwitchId}
+                            size="sm"
+                            checked={shuffleOptions}
+                            onCheckedChange={() => onToggleShuffleOptions()}
+                          />
+                        </div>
+                      )}
+                      {onToggleAutoAdvance && (
+                        <div className="flex items-start justify-between gap-3 border-t border-zinc-100 pt-2.5 dark:border-zinc-900">
+                          <label
+                            htmlFor={autoAdvanceSwitchId}
+                            className="cursor-pointer select-none"
+                          >
+                            <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                              自动连刷
+                            </div>
+                            <div className="mt-0.5 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
+                              单选/判断答对 0.5 秒自动下一题
+                            </div>
+                          </label>
+                          <SwitchPill
+                            id={autoAdvanceSwitchId}
+                            size="sm"
+                            checked={autoAdvance}
+                            onCheckedChange={() => onToggleAutoAdvance()}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {currentGraded ? (
               <StatusPill tone="neutral" icon={<Timer aria-hidden="true" className="size-3" />}>
@@ -940,14 +1022,58 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
         </div>
       </Card>
 
+      <Drawer
+        open={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        side="bottom"
+        title="题号导航"
+        description={`当前第 ${currentIndex + 1} / ${questions.length} 题 · 已答 ${doneCount} 题`}
+      >
+        <div className="max-h-[55vh] overflow-y-auto p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+          <div className="grid grid-cols-6 gap-2 sm:grid-cols-8">
+            {questions.map((q, idx) => {
+              const g = gradedMap[q.id];
+              const isCur = idx === currentIndex;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => {
+                    clearAutoAdvance();
+                    setResumedBannerIdx(null);
+                    setCurrentIndex(idx);
+                    setMobileNavOpen(false);
+                  }}
+                  className={cn(
+                    'flex h-10 items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors duration-150',
+                    g
+                      ? g.isCorrect
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                        : 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300'
+                      : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-900',
+                    isCur && 'ring-2 ring-zinc-900 ring-offset-1 dark:ring-zinc-100',
+                    FOCUS_RING,
+                  )}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Drawer>
+
       <PracticeMobileBar
         isFirst={currentIndex === 0}
         isLast={currentIndex === questions.length - 1}
         isInstant={isInstant}
         isGraded={Boolean(currentGraded)}
         draftCount={draftMulti.length}
+        currentNumber={currentIndex + 1}
+        totalCount={questions.length}
         isBookmarked={isBookmarked}
         onToggleBookmark={() => onToggleBookmark(currentQuestion.id)}
+        onOpenNavGrid={() => setMobileNavOpen(true)}
         onPrev={goPrev}
         onNext={goNext}
         onSubmitMulti={submitMulti}

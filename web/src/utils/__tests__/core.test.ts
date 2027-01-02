@@ -14,10 +14,13 @@ import {
   resolveExcludedSectionSet,
 } from '../examGenerator';
 import { parseClozeSegments, parseMarkdownToSectionNote } from '../notesLoader';
-import { filterQuestionsByBank, selectStudyQuestions } from '../questionUtils';
+import { filterQuestionsByBank, searchNotePoints, selectStudyQuestions } from '../questionUtils';
 import {
   applyAnswerRecord,
+  clearMockExamDraft,
+  loadMockExamDraft,
   loadReviewBankFilter,
+  saveMockExamDraft,
   saveReviewBankFilter,
   toggleBookmarkRecord,
   validateAndParseBackup,
@@ -252,6 +255,7 @@ describe('changelog helpers and user-facing purity', () => {
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
     expect(newVersions).toEqual([
+      '1.14.0',
       '1.13.2',
       '1.13.1',
       '1.13.0',
@@ -581,5 +585,103 @@ describe('review global bank filtering', () => {
     } finally {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prev });
     }
+  });
+});
+
+describe('mock exam draft recovery & note point search (v1.14.0)', () => {
+  it('saves, loads, isolates per course, expires stale drafts, and clears cleanly', () => {
+    const store = new Map<string, string>();
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    });
+    try {
+      const now = 1_800_000_000_000;
+      expect(loadMockExamDraft('mayuan', now)).toBeNull();
+      saveMockExamDraft({
+        version: 1,
+        courseId: 'mayuan',
+        examSource: 'mayuan:moti210',
+        questionIds: ['mayuan:q1', 'mayuan:q2', 'mayuan:q3'],
+        answers: { 'mayuan:q1': ['A'], 'mayuan:q2': ['B', 'C'] },
+        flagged: { 'mayuan:q2': true },
+        currentIndex: 1,
+        deadlineMs: now + 15 * 60 * 1000,
+        durationLimitSec: 30 * 60,
+        shuffleSeed: 42,
+        composition: null,
+        savedAtMs: now,
+      });
+
+      const loaded = loadMockExamDraft('mayuan', now + 60_000);
+      expect(loaded).not.toBeNull();
+      expect(loaded?.questionIds).toEqual(['mayuan:q1', 'mayuan:q2', 'mayuan:q3']);
+      expect(loaded?.answers['mayuan:q2']).toEqual(['B', 'C']);
+      expect(loaded?.flagged['mayuan:q2']).toBe(true);
+      expect(loaded?.currentIndex).toBe(1);
+      expect(loadMockExamDraft('xigai', now + 60_000)).toBeNull();
+
+      // Expired after >24h
+      expect(loadMockExamDraft('mayuan', now + 25 * 60 * 60 * 1000)).toBeNull();
+
+      clearMockExamDraft('mayuan');
+      expect(loadMockExamDraft('mayuan', now + 60_000)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prev });
+    }
+  });
+
+  it('searches note points across cloze delimiters and ranks heading matches first', () => {
+    const chapters = [
+      {
+        id: 'mayuan:ch1',
+        index: 1,
+        title: '第一章',
+        subtitle: '世界的物质性及发展规律',
+        sections: [
+          {
+            id: 'mayuan:ch1-s1',
+            chapterId: 'mayuan:ch1',
+            index: 1,
+            title: '第一节 世界的多样性与物质统一性',
+            judgeCount: 0,
+            singleCount: 0,
+            multipleCount: 0,
+            totalCount: 0,
+          },
+        ],
+      },
+    ];
+    const notesMap = {
+      'mayuan:ch1-s1': {
+        sectionId: 'mayuan:ch1-s1',
+        title: '第一节 世界的多样性与物质统一性',
+        overview: '物质与意识',
+        points: [
+          {
+            id: 'p-body',
+            heading: '哲学基本问题',
+            content: '物质决定意识，{{实践观点}}是马克思主义首要的基本观点。',
+          },
+          {
+            id: 'p-heading',
+            heading: '实践观点与物质统一性',
+            content: '世界真正统一于它的{{物质性}}。',
+          },
+        ],
+      },
+    };
+
+    const hits = searchNotePoints(chapters, notesMap, '实践观点');
+    expect(hits).toHaveLength(2);
+    expect(hits[0].pointId).toBe('p-heading');
+    expect(hits[1].pointId).toBe('p-body');
+    expect(hits[1].plainContent).not.toContain('{{');
+    expect(hits[1].plainContent).toContain('实践观点');
   });
 });

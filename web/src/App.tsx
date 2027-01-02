@@ -9,27 +9,14 @@ import {
   useState,
 } from 'react';
 import { fetchVaultEntitlements, unlockVaultPasscode } from './api';
-import { BackupModal } from './components/BackupModal';
-import { ChangelogModal } from './components/ChangelogModal';
-import { CloudSyncModal } from './components/CloudSyncModal';
-import { CommunityModal } from './components/CommunityModal';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { HeaderToolsPopover, LeftFocusDock } from './components/FocusToolsDock';
 import { Header } from './components/Header';
-import {
-  LearningRadarPanel,
-  type SessionStats,
-  type StudySubMode,
-} from './components/LearningRadarPanel';
-import { MockExamModule } from './components/MockExamModule';
-import { OnboardingTour, type TourStepId } from './components/OnboardingTour';
+import type { SessionStats, StudySubMode } from './components/LearningRadarPanel';
+import type { TourStepId } from './components/OnboardingTour';
 import { PracticeView } from './components/PracticeView';
-import { ReviewModule } from './components/ReviewModule';
-import { SearchModal } from './components/SearchModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StudyModule } from './components/StudyModule';
-import { VaultModule } from './components/VaultModule';
-import { VaultUnlockModal } from './components/VaultUnlockModal';
 import { Button, BuugooLogo, Card, Drawer, InlineAlert, StatusPill } from './components/bui';
 import type { GradedState } from './components/practice/PracticeFeedback';
 import {
@@ -73,23 +60,14 @@ import {
   saveMultipleVaultKeys,
   syncProgressFromStorageEvent,
 } from './db';
-import {
-  AccountDrawer,
-  AccountPill,
-  AuthDialog,
-  AuthProvider,
-  LegacyImportModal,
-  useAuth,
-  useCloudDeltaSync,
-} from './features/auth';
+import { AccountPill } from './features/auth/AccountPill';
+import { useAuth } from './features/auth/AuthContext';
+import { AuthProvider } from './features/auth/AuthProvider';
+import { useCloudDeltaSync } from './features/auth/useCloudDeltaSync';
 import { QuestionCommentsSection, useCommentCounts } from './features/comments';
-import {
-  ErrataReportButton,
-  MyReportsDrawer,
-  QuestionErrataSection,
-  useMyErrataStatus,
-} from './features/errata';
-import { LeaderboardModule } from './features/leaderboard';
+import { ErrataReportButton } from './features/errata/ErrataReportButton';
+import { QuestionErrataSection } from './features/errata/QuestionErrataSection';
+import { useMyErrataStatus } from './features/errata/useMyErrataStatus';
 import { normalizeSeasonalTheme, type SeasonalTheme } from './features/seasonal';
 import { useConfigureFocusTools } from './hooks/useFocusTools';
 import { EASE_OUT, prefersReducedMotion } from './lib/motion';
@@ -183,6 +161,70 @@ import { decryptVaultWithRawKey } from './utils/vaultCrypto';
 const AdminWorkbenchLazy = lazy(() => import('./features/admin'));
 const SetupWizardModal = lazy(() => import('./features/setup'));
 const SeasonalThemeLayerLazy = lazy(() => import('./features/seasonal/SeasonalThemeLayer'));
+const MockExamModuleLazy = lazy(() =>
+  import('./components/MockExamModule').then((m) => ({ default: m.MockExamModule })),
+);
+const ReviewModuleLazy = lazy(() =>
+  import('./components/ReviewModule').then((m) => ({ default: m.ReviewModule })),
+);
+const VaultModuleLazy = lazy(() =>
+  import('./components/VaultModule').then((m) => ({ default: m.VaultModule })),
+);
+const LeaderboardModuleLazy = lazy(() =>
+  import('./features/leaderboard/LeaderboardModule').then((m) => ({
+    default: m.LeaderboardModule,
+  })),
+);
+const SearchModalLazy = lazy(() =>
+  import('./components/SearchModal').then((m) => ({ default: m.SearchModal })),
+);
+const BackupModalLazy = lazy(() =>
+  import('./components/BackupModal').then((m) => ({ default: m.BackupModal })),
+);
+const CloudSyncModalLazy = lazy(() =>
+  import('./components/CloudSyncModal').then((m) => ({ default: m.CloudSyncModal })),
+);
+const LearningRadarPanelLazy = lazy(() =>
+  import('./components/LearningRadarPanel').then((m) => ({ default: m.LearningRadarPanel })),
+);
+const LegacyImportModalLazy = lazy(() =>
+  import('./features/auth/LegacyImportModal').then((m) => ({ default: m.LegacyImportModal })),
+);
+const AccountDrawerLazy = lazy(() =>
+  import('./features/auth/AccountDrawer').then((m) => ({ default: m.AccountDrawer })),
+);
+const AuthDialogLazy = lazy(() =>
+  import('./features/auth/AuthDialog').then((m) => ({ default: m.AuthDialog })),
+);
+const MyReportsDrawerLazy = lazy(() =>
+  import('./features/errata/MyReportsDrawer').then((m) => ({ default: m.MyReportsDrawer })),
+);
+const ChangelogModalLazy = lazy(() =>
+  import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal })),
+);
+const OnboardingTourLazy = lazy(() =>
+  import('./components/OnboardingTour').then((m) => ({ default: m.OnboardingTour })),
+);
+const VaultUnlockModalLazy = lazy(() =>
+  import('./components/VaultUnlockModal').then((m) => ({ default: m.VaultUnlockModal })),
+);
+const CommunityModalLazy = lazy(() =>
+  import('./components/CommunityModal').then((m) => ({ default: m.CommunityModal })),
+);
+
+function ModuleSuspenseFallback() {
+  return (
+    <div className="mx-auto max-w-md px-4 py-16">
+      <Card radius="2xl" className="flex flex-col items-center gap-2.5 p-6 text-center">
+        <div
+          aria-hidden="true"
+          className="size-5 animate-spin rounded-full border-2 border-zinc-200 border-t-zinc-900 dark:border-zinc-800 dark:border-t-zinc-100"
+        />
+        <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">正在加载模块…</span>
+      </Card>
+    </div>
+  );
+}
 
 const GOAL_CYCLE = [20, 30, 50, 80] as const;
 const FONT_SCALE_CYCLE: FontScale[] = ['normal', 'large', 'xlarge'];
@@ -322,6 +364,8 @@ function AppShell() {
   const [studyViewMode, setStudyViewMode] = useState<'notes' | 'practice'>('notes');
   const [studySprintActive, setStudySprintActive] = useState(false);
   const [mockExamRunning, setMockExamRunning] = useState(false);
+  const [reviewDrillActive, setReviewDrillActive] = useState(false);
+  const [vaultQuizActive, setVaultQuizActive] = useState(false);
   const [radarDrawerOpen, setRadarDrawerOpen] = useState(false);
   const [zenMode, setZenMode] = useState<boolean>(() => loadZenMode());
   const [fontScale, setFontScale] = useState<FontScale>(() => loadFontScale());
@@ -2373,13 +2417,15 @@ function AppShell() {
             )}
             {activeTab === 'leaderboard' ? (
               <div key={`leaderboard:${user?.id ?? 'guest'}`} className="animate-page-in">
-                <LeaderboardModule
-                  key={user?.id ?? 'guest'}
-                  activeCourse={activeCourse}
-                  onRequireAuth={() => openAuthDialog('login')}
-                  onSyncNow={() => syncState.syncNow()}
-                  syncing={syncState.status === 'syncing'}
-                />
+                <Suspense fallback={<ModuleSuspenseFallback />}>
+                  <LeaderboardModuleLazy
+                    key={user?.id ?? 'guest'}
+                    activeCourse={activeCourse}
+                    onRequireAuth={() => openAuthDialog('login')}
+                    onSyncNow={() => syncState.syncNow()}
+                    syncing={syncState.status === 'syncing'}
+                  />
+                </Suspense>
               </div>
             ) : !patchedBundle ? (
               <div className="mx-auto max-w-md px-4 py-20">
@@ -2511,89 +2557,112 @@ function AppShell() {
                 )}
 
                 {activeTab === 'mock' && (
-                  <MockExamModule
-                    key={activeCourse}
-                    courseId={activeCourse}
-                    mockConfig={courseConfig.mockConfig}
-                    curatedBank={patchedBundle.curatedBank}
-                    banks={patchedBundle.banks}
-                    chapters={patchedBundle.chapters}
-                    questions={patchedBundle.questions}
-                    records={records}
-                    examHistory={courseExamHistory}
-                    soundEnabled={soundEnabled}
-                    onCelebrate={triggerCelebrate}
-                    onFinishExam={handleFinishExam}
-                    onTelemetryAnswers={handleTelemetryExamAnswers}
-                    onExamActiveChange={setMockExamRunning}
-                    shuffleOptions={shuffleOptions}
-                    onToggleShuffleOptions={handleToggleShuffleOptions}
-                    excludedChapterIds={[]}
-                    excludedSectionIds={effectiveExcludedSectionIds}
-                    onToggleExcludeChapter={handleToggleExcludeChapter}
-                    onToggleExcludeSection={handleToggleExcludeSection}
-                    onResetExcludedChapters={handleResetExcludedChapters}
-                  />
+                  <Suspense fallback={<ModuleSuspenseFallback />}>
+                    <MockExamModuleLazy
+                      key={activeCourse}
+                      courseId={activeCourse}
+                      mockConfig={courseConfig.mockConfig}
+                      curatedBank={patchedBundle.curatedBank}
+                      banks={patchedBundle.banks}
+                      chapters={patchedBundle.chapters}
+                      questions={patchedBundle.questions}
+                      notesMap={mergedNotes}
+                      telemetryMap={telemetryMap}
+                      questionVotes={tourActive ? undefined : questionVotes}
+                      telemetryEnabled={telemetryEnabled}
+                      disputedMap={currentPatches.disputed}
+                      records={records}
+                      examHistory={courseExamHistory}
+                      soundEnabled={soundEnabled}
+                      autoAdvance={autoAdvance}
+                      onToggleAutoAdvance={handleToggleAutoAdvance}
+                      onCelebrate={triggerCelebrate}
+                      onFinishExam={handleFinishExam}
+                      onTelemetryAnswers={handleTelemetryExamAnswers}
+                      onRecordAnswer={handleRecordAnswer}
+                      onTelemetryAnswer={handleTelemetryAnswer}
+                      onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
+                      onToggleBookmark={handleToggleBookmark}
+                      onMarkWrongMastered={handleRemoveFromWrongBook}
+                      onJumpToNote={handleJumpToNoteFromDrill}
+                      renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
+                      renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
+                      onExamActiveChange={setMockExamRunning}
+                      shuffleOptions={shuffleOptions}
+                      onToggleShuffleOptions={handleToggleShuffleOptions}
+                      excludedChapterIds={[]}
+                      excludedSectionIds={effectiveExcludedSectionIds}
+                      onToggleExcludeChapter={handleToggleExcludeChapter}
+                      onToggleExcludeSection={handleToggleExcludeSection}
+                      onResetExcludedChapters={handleResetExcludedChapters}
+                    />
+                  </Suspense>
                 )}
 
                 {activeTab === 'review' && (
-                  <ReviewModule
-                    courseId={activeCourse}
-                    curatedBank={patchedBundle.curatedBank}
-                    banks={patchedBundle.banks}
-                    chapters={patchedBundle.chapters}
-                    questions={patchedBundle.questions}
-                    notesMap={mergedNotes}
-                    telemetryMap={telemetryMap}
-                    questionVotes={tourActive ? undefined : questionVotes}
-                    telemetryEnabled={telemetryEnabled}
-                    records={records}
-                    wrongBookMode={wrongBookMode}
-                    onChangeWrongBookMode={handleChangeWrongBookMode}
-                    soundEnabled={soundEnabled}
-                    autoAdvance={autoAdvance}
-                    onToggleAutoAdvance={handleToggleAutoAdvance}
-                    shuffleOptions={shuffleOptions}
-                    onToggleShuffleOptions={handleToggleShuffleOptions}
-                    onCelebrate={triggerCelebrate}
-                    onRecordAnswer={handleRecordAnswer}
-                    onTelemetryAnswer={handleTelemetryAnswer}
-                    onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
-                    onToggleBookmark={handleToggleBookmark}
-                    onRemoveFromWrongBook={handleRemoveFromWrongBook}
-                    onReturnToWrongBook={handleReturnToWrongBook}
-                    excludedChapterIds={[]}
-                    excludedSectionIds={effectiveExcludedSectionIds}
-                    onResetExcludedChapters={handleResetExcludedChapters}
-                    disputedMap={currentPatches.disputed}
-                    renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
-                    renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
-                  />
+                  <Suspense fallback={<ModuleSuspenseFallback />}>
+                    <ReviewModuleLazy
+                      courseId={activeCourse}
+                      curatedBank={patchedBundle.curatedBank}
+                      banks={patchedBundle.banks}
+                      chapters={patchedBundle.chapters}
+                      questions={patchedBundle.questions}
+                      notesMap={mergedNotes}
+                      telemetryMap={telemetryMap}
+                      questionVotes={tourActive ? undefined : questionVotes}
+                      telemetryEnabled={telemetryEnabled}
+                      records={records}
+                      wrongBookMode={wrongBookMode}
+                      onChangeWrongBookMode={handleChangeWrongBookMode}
+                      soundEnabled={soundEnabled}
+                      autoAdvance={autoAdvance}
+                      onToggleAutoAdvance={handleToggleAutoAdvance}
+                      shuffleOptions={shuffleOptions}
+                      onToggleShuffleOptions={handleToggleShuffleOptions}
+                      onCelebrate={triggerCelebrate}
+                      onRecordAnswer={handleRecordAnswer}
+                      onTelemetryAnswer={handleTelemetryAnswer}
+                      onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
+                      onToggleBookmark={handleToggleBookmark}
+                      onRemoveFromWrongBook={handleRemoveFromWrongBook}
+                      onReturnToWrongBook={handleReturnToWrongBook}
+                      excludedChapterIds={[]}
+                      excludedSectionIds={effectiveExcludedSectionIds}
+                      onResetExcludedChapters={handleResetExcludedChapters}
+                      onDrillActiveChange={setReviewDrillActive}
+                      disputedMap={currentPatches.disputed}
+                      renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
+                      renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
+                    />
+                  </Suspense>
                 )}
 
                 {activeTab === 'vault' && activeVaultData && (
-                  <VaultModule
-                    key={activeCourse}
-                    data={activeVaultData}
-                    records={records}
-                    telemetryMap={telemetryMap}
-                    questionVotes={tourActive ? undefined : questionVotes}
-                    telemetryEnabled={telemetryEnabled}
-                    soundEnabled={soundEnabled}
-                    autoAdvance={autoAdvance}
-                    onToggleAutoAdvance={handleToggleAutoAdvance}
-                    shuffleOptions={shuffleOptions}
-                    onToggleShuffleOptions={handleToggleShuffleOptions}
-                    onCelebrate={triggerCelebrate}
-                    onRecordAnswer={handleRecordAnswer}
-                    onTelemetryAnswer={handleTelemetryAnswer}
-                    onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
-                    onToggleBookmark={handleToggleBookmark}
-                    onLock={handleLockVault}
-                    disputedMap={currentPatches.disputed}
-                    renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
-                    renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
-                  />
+                  <Suspense fallback={<ModuleSuspenseFallback />}>
+                    <VaultModuleLazy
+                      key={activeCourse}
+                      data={activeVaultData}
+                      records={records}
+                      telemetryMap={telemetryMap}
+                      questionVotes={tourActive ? undefined : questionVotes}
+                      telemetryEnabled={telemetryEnabled}
+                      soundEnabled={soundEnabled}
+                      autoAdvance={autoAdvance}
+                      onToggleAutoAdvance={handleToggleAutoAdvance}
+                      shuffleOptions={shuffleOptions}
+                      onToggleShuffleOptions={handleToggleShuffleOptions}
+                      onCelebrate={triggerCelebrate}
+                      onRecordAnswer={handleRecordAnswer}
+                      onTelemetryAnswer={handleTelemetryAnswer}
+                      onVoteQuestion={tourActive ? undefined : handleVoteQuestion}
+                      onToggleBookmark={handleToggleBookmark}
+                      onQuizActiveChange={setVaultQuizActive}
+                      onLock={handleLockVault}
+                      disputedMap={currentPatches.disputed}
+                      renderFeedbackAction={tourActive ? undefined : renderFeedbackAction}
+                      renderFeedbackFooter={tourActive ? undefined : renderFeedbackFooter}
+                    />
+                  </Suspense>
                 )}
               </div>
             )}
@@ -2652,125 +2721,161 @@ function AppShell() {
             description="实时刷题状态与当前上下文助手"
           >
             <div className="p-4">
-              <LearningRadarPanel
-                variant="drawer"
-                onAfterNavigate={handleCloseRadarDrawer}
-                {...radarSharedProps}
-              />
+              {radarDrawerOpen && (
+                <Suspense fallback={<ModuleSuspenseFallback />}>
+                  <LearningRadarPanelLazy
+                    variant="drawer"
+                    onAfterNavigate={handleCloseRadarDrawer}
+                    {...radarSharedProps}
+                  />
+                </Suspense>
+              )}
             </div>
           </Drawer>
         </div>
 
-        <SearchModal
-          open={searchModalOpen}
-          questions={dedupedAllQuestions}
-          onClose={handleCloseSearchModal}
-          onStartDrill={handleStartSearchDrill}
-        />
+        {searchModalOpen && (
+          <Suspense fallback={null}>
+            <SearchModalLazy
+              open={searchModalOpen}
+              courseId={activeCourse}
+              questions={dedupedAllQuestions}
+              chapters={patchedBundle?.chapters ?? []}
+              notesMap={mergedNotes}
+              onClose={handleCloseSearchModal}
+              onStartDrill={handleStartSearchDrill}
+              onSelectNotePoint={handleJumpToNoteFromDrill}
+            />
+          </Suspense>
+        )}
 
-        <BackupModal
-          open={backupModalOpen}
-          initialSectionId={null}
-          chapters={patchedBundle?.chapters ?? []}
-          notesMap={mergedNotes}
-          customNotesMap={courseCustomNotes}
-          allCustomNotesMap={customNotes}
-          records={records}
-          examHistory={examHistory}
-          examDate={examDate}
-          telemetryEnabled={telemetryEnabled}
-          onToggleTelemetry={handleToggleTelemetry}
-          onClose={handleCloseBackupModal}
-          onRestoreBackup={handleRestoreBackup}
-          onSaveCustomSectionNote={handleSaveCustomSectionNote}
-          onImportNotesJson={handleImportNotesJson}
-          onResetCustomNotes={handleResetCustomNotes}
-          onResetAllProgress={handleResetAllProgress}
-          onOpenCloudSync={handleOpenCloudSync}
-          onOpenLegacyImport={handleOpenLegacyImportFromBackup}
-          onRestartOnboarding={handleRestartOnboarding}
-          onNotify={notify}
-        />
+        {backupModalOpen && (
+          <Suspense fallback={null}>
+            <BackupModalLazy
+              open={backupModalOpen}
+              initialSectionId={null}
+              chapters={patchedBundle?.chapters ?? []}
+              notesMap={mergedNotes}
+              customNotesMap={courseCustomNotes}
+              allCustomNotesMap={customNotes}
+              records={records}
+              examHistory={examHistory}
+              examDate={examDate}
+              telemetryEnabled={telemetryEnabled}
+              onToggleTelemetry={handleToggleTelemetry}
+              onClose={handleCloseBackupModal}
+              onRestoreBackup={handleRestoreBackup}
+              onSaveCustomSectionNote={handleSaveCustomSectionNote}
+              onImportNotesJson={handleImportNotesJson}
+              onResetCustomNotes={handleResetCustomNotes}
+              onResetAllProgress={handleResetAllProgress}
+              onOpenCloudSync={handleOpenCloudSync}
+              onOpenLegacyImport={handleOpenLegacyImportFromBackup}
+              onRestartOnboarding={handleRestartOnboarding}
+              onNotify={notify}
+            />
+          </Suspense>
+        )}
 
-        <CloudSyncModal
-          open={cloudSyncModalOpen}
-          records={records}
-          examHistory={examHistory}
-          customNotesMap={customNotes}
-          examDate={examDate}
-          onClose={handleCloseCloudSync}
-          onBackToSettings={handleBackFromCloudSync}
-          onRestoreBackup={handleRestoreBackup}
-          onNotify={notify}
-        />
+        {cloudSyncModalOpen && (
+          <Suspense fallback={null}>
+            <CloudSyncModalLazy
+              open={cloudSyncModalOpen}
+              records={records}
+              examHistory={examHistory}
+              customNotesMap={customNotes}
+              examDate={examDate}
+              onClose={handleCloseCloudSync}
+              onBackToSettings={handleBackFromCloudSync}
+              onRestoreBackup={handleRestoreBackup}
+              onNotify={notify}
+            />
+          </Suspense>
+        )}
 
-        <AuthDialog
-          key={authDialogMode}
-          open={authDialogOpen}
-          defaultMode={authDialogMode}
-          onClose={() => setAuthDialogOpen(false)}
-          onAuthenticated={(u) => {
-            notify(`欢迎回来，${u.displayName || u.username}！正在同步云端进度…`);
-          }}
-          onOpenLegacyImport={() => {
-            setAuthDialogOpen(false);
-            setLegacyImportOpen(true);
-          }}
-        />
+        {authDialogOpen && (
+          <Suspense fallback={null}>
+            <AuthDialogLazy
+              key={authDialogMode}
+              open={authDialogOpen}
+              defaultMode={authDialogMode}
+              onClose={() => setAuthDialogOpen(false)}
+              onAuthenticated={(u) => {
+                notify(`欢迎回来，${u.displayName || u.username}！正在同步云端进度…`);
+              }}
+              onOpenLegacyImport={() => {
+                setAuthDialogOpen(false);
+                setLegacyImportOpen(true);
+              }}
+            />
+          </Suspense>
+        )}
 
-        <AccountDrawer
-          open={accountDrawerOpen}
-          onClose={() => setAccountDrawerOpen(false)}
-          syncStatus={syncState.status}
-          lastSyncedAt={syncState.lastSyncedAt}
-          pendingCount={syncState.pendingCount}
-          syncError={syncState.error}
-          unreadReportCount={myErrata.unreadReports.length}
-          onSyncNow={() => void syncState.syncNow()}
-          onOpenLegacyImport={() => {
-            setAccountDrawerOpen(false);
-            setLegacyImportOpen(true);
-          }}
-          onOpenMyReports={() => {
-            setAccountDrawerOpen(false);
-            setMyReportsOpen(true);
-          }}
-          onOpenAdmin={
-            isAdmin
-              ? () => {
-                  setAccountDrawerOpen(false);
-                  setAdminOpen(true);
-                }
-              : undefined
-          }
-          onLogoutNotice={notify}
-        />
+        {accountDrawerOpen && (
+          <Suspense fallback={null}>
+            <AccountDrawerLazy
+              open={accountDrawerOpen}
+              onClose={() => setAccountDrawerOpen(false)}
+              syncStatus={syncState.status}
+              lastSyncedAt={syncState.lastSyncedAt}
+              pendingCount={syncState.pendingCount}
+              syncError={syncState.error}
+              unreadReportCount={myErrata.unreadReports.length}
+              onSyncNow={() => void syncState.syncNow()}
+              onOpenLegacyImport={() => {
+                setAccountDrawerOpen(false);
+                setLegacyImportOpen(true);
+              }}
+              onOpenMyReports={() => {
+                setAccountDrawerOpen(false);
+                setMyReportsOpen(true);
+              }}
+              onOpenAdmin={
+                isAdmin
+                  ? () => {
+                      setAccountDrawerOpen(false);
+                      setAdminOpen(true);
+                    }
+                  : undefined
+              }
+              onLogoutNotice={notify}
+            />
+          </Suspense>
+        )}
 
-        <LegacyImportModal
-          open={legacyImportOpen}
-          onClose={() => setLegacyImportOpen(false)}
-          defaultSource={activeCourse}
-          onImportSuccess={(summary) => {
-            const label = summary.source === 'mayuan' ? '马原' : '习概';
-            notify(
-              `已成功迁入${label}进度：${summary.recordCount} 题记录、${summary.examCount} 次模考`,
-            );
-          }}
-          onSyncAfterImport={() => void syncState.syncNow()}
-          onPromptAuth={(mode) => {
-            setLegacyImportOpen(false);
-            openAuthDialog(mode);
-          }}
-        />
+        {legacyImportOpen && (
+          <Suspense fallback={null}>
+            <LegacyImportModalLazy
+              open={legacyImportOpen}
+              onClose={() => setLegacyImportOpen(false)}
+              defaultSource={activeCourse}
+              onImportSuccess={(summary) => {
+                const label = summary.source === 'mayuan' ? '马原' : '习概';
+                notify(
+                  `已成功迁入${label}进度：${summary.recordCount} 题记录、${summary.examCount} 次模考`,
+                );
+              }}
+              onSyncAfterImport={() => void syncState.syncNow()}
+              onPromptAuth={(mode) => {
+                setLegacyImportOpen(false);
+                openAuthDialog(mode);
+              }}
+            />
+          </Suspense>
+        )}
 
-        <MyReportsDrawer
-          open={myReportsOpen}
-          onClose={() => setMyReportsOpen(false)}
-          unreadIds={myErrata.unreadIds}
-          getQuestionById={getQuestionById}
-          onJumpToQuestion={(cid, qid) => void handleJumpToErrataQuestion(cid, qid)}
-          onViewed={myErrata.markAllSeen}
-        />
+        {myReportsOpen && (
+          <Suspense fallback={null}>
+            <MyReportsDrawerLazy
+              open={myReportsOpen}
+              onClose={() => setMyReportsOpen(false)}
+              unreadIds={myErrata.unreadIds}
+              getQuestionById={getQuestionById}
+              onJumpToQuestion={(cid, qid) => void handleJumpToErrataQuestion(cid, qid)}
+              onViewed={myErrata.markAllSeen}
+            />
+          </Suspense>
+        )}
 
         {showSetupModal && (
           <Suspense fallback={null}>
@@ -2799,35 +2904,51 @@ function AppShell() {
           </Suspense>
         )}
 
-        <ChangelogModal
-          open={changelogOpen}
-          lastSeenVersion={changelogPrevSeen}
-          currentVersion={CURRENT_APP_VERSION}
-          onClose={handleCloseChangelog}
-        />
+        {changelogOpen && (
+          <Suspense fallback={null}>
+            <ChangelogModalLazy
+              open={changelogOpen}
+              lastSeenVersion={changelogPrevSeen}
+              currentVersion={CURRENT_APP_VERSION}
+              onClose={handleCloseChangelog}
+            />
+          </Suspense>
+        )}
 
-        <OnboardingTour
-          open={tourActive}
-          step={tourStep}
-          soundEnabled={soundEnabled}
-          onAdvance={handleTourAdvance}
-          onSkip={handleSkipOnboarding}
-          onComplete={handleCompleteOnboarding}
-        />
+        {tourActive && (
+          <Suspense fallback={null}>
+            <OnboardingTourLazy
+              open={tourActive}
+              step={tourStep}
+              soundEnabled={soundEnabled}
+              onAdvance={handleTourAdvance}
+              onSkip={handleSkipOnboarding}
+              onComplete={handleCompleteOnboarding}
+            />
+          </Suspense>
+        )}
 
-        <VaultUnlockModal
-          open={vaultModalOpen}
-          courseName={courseConfig.shortName}
-          onClose={() => setVaultModalOpen(false)}
-          onSubmitPasscode={handleUnlockVault}
-        />
+        {vaultModalOpen && (
+          <Suspense fallback={null}>
+            <VaultUnlockModalLazy
+              open={vaultModalOpen}
+              courseName={courseConfig.shortName}
+              onClose={() => setVaultModalOpen(false)}
+              onSubmitPasscode={handleUnlockVault}
+            />
+          </Suspense>
+        )}
 
-        <CommunityModal
-          open={communityModalOpen}
-          onClose={handleCloseCommunityModal}
-          onPersistSeen={handlePersistCommunitySeen}
-          onNotify={notify}
-        />
+        {communityModalOpen && (
+          <Suspense fallback={null}>
+            <CommunityModalLazy
+              open={communityModalOpen}
+              onClose={handleCloseCommunityModal}
+              onPersistSeen={handlePersistCommunitySeen}
+              onNotify={notify}
+            />
+          </Suspense>
+        )}
 
         <ConfettiBurst trigger={confettiTrigger} />
 
@@ -2837,6 +2958,14 @@ function AppShell() {
               key={activeSeasonalTheme}
               theme={activeSeasonalTheme}
               paused={mockExamRunning}
+              hideWidget={
+                mockExamRunning ||
+                Boolean(searchDrill) ||
+                studySprintActive ||
+                (activeTab === 'study' && studyViewMode === 'practice') ||
+                reviewDrillActive ||
+                vaultQuizActive
+              }
             />
           </Suspense>
         )}

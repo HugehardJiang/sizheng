@@ -700,31 +700,29 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                       }}
                     />
 
-                    {activeViewMode === 'practice' && sectionQuestions.length > 0 && (
-                      <Button
-                        variant={skipLowValue && canFilterLowValue ? 'default' : 'outline'}
-                        size="pill"
-                        aria-pressed={skipLowValue && canFilterLowValue}
-                        onClick={handleClickSkipLowValue}
-                        className="h-8 shrink-0 gap-1.5 px-3 text-xs"
-                      >
-                        <Filter aria-hidden="true" className="size-3" />
-                        <span>跳过低价值题</span>
-                        {chapterReadiness.status === 'ready' ? (
-                          <span className="bui-mono text-[10px] opacity-80">
-                            {skipLowValue
-                              ? `已省${chapterReadiness.sectionLowValueCount}`
-                              : chapterReadiness.sectionLowValueCount > 0
-                                ? `可省${chapterReadiness.sectionLowValueCount}`
-                                : `本章-${chapterReadiness.chapterLowValueCount}`}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] opacity-70">
-                            {chapterReadiness.status === 'ready_no_low' ? '暂无低质' : '数据积累中'}
-                          </span>
-                        )}
-                      </Button>
-                    )}
+                    {activeViewMode === 'practice' &&
+                      sectionQuestions.length > 0 &&
+                      (canFilterLowValue || skipLowValue) && (
+                        <Button
+                          variant={skipLowValue && canFilterLowValue ? 'default' : 'outline'}
+                          size="pill"
+                          aria-pressed={skipLowValue && canFilterLowValue}
+                          onClick={handleClickSkipLowValue}
+                          className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+                        >
+                          <Filter aria-hidden="true" className="size-3" />
+                          <span>跳过低价值题</span>
+                          {chapterReadiness.status === 'ready' && (
+                            <span className="bui-mono text-[10px] opacity-80">
+                              {skipLowValue
+                                ? `已省${chapterReadiness.sectionLowValueCount}`
+                                : chapterReadiness.sectionLowValueCount > 0
+                                  ? `可省${chapterReadiness.sectionLowValueCount}`
+                                  : `本章-${chapterReadiness.chapterLowValueCount}`}
+                            </span>
+                          )}
+                        </Button>
+                      )}
                   </div>
 
                   {activeViewMode === 'practice' && sectionQuestions.length > 0 && (
@@ -750,16 +748,18 @@ export const StudyModule: React.FC<StudyModuleProps> = React.memo(
                         );
                       })}
 
-                      <Button
-                        variant={recommendSort && canRecommendSort ? 'default' : 'outline'}
-                        size="pill"
-                        aria-pressed={recommendSort && canRecommendSort}
-                        onClick={handleClickRecommendSort}
-                        className="h-7 shrink-0 gap-1 px-2.5 text-xs"
-                      >
-                        <Sparkles aria-hidden="true" className="size-3" />
-                        <span>好题优先</span>
-                      </Button>
+                      {canRecommendSort && (
+                        <Button
+                          variant={recommendSort ? 'default' : 'outline'}
+                          size="pill"
+                          aria-pressed={recommendSort}
+                          onClick={handleClickRecommendSort}
+                          className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+                        >
+                          <Sparkles aria-hidden="true" className="size-3" />
+                          <span>好题优先</span>
+                        </Button>
+                      )}
 
                       <Button
                         variant={shuffleOrder ? 'default' : 'outline'}

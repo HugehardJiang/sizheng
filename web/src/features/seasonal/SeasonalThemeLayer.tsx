@@ -25,9 +25,14 @@ import './seasonal.css';
 export interface SeasonalThemeLayerProps {
   theme: 'christmas' | 'newyear2027';
   paused?: boolean;
+  hideWidget?: boolean;
 }
 
-const SeasonalThemeLayer: React.FC<SeasonalThemeLayerProps> = ({ theme, paused = false }) => {
+const SeasonalThemeLayer: React.FC<SeasonalThemeLayerProps> = ({
+  theme,
+  paused = false,
+  hideWidget = false,
+}) => {
   const [muted, setMuted] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem(`sizheng_seasonal_muted_${theme}`) === '1';
@@ -117,6 +122,7 @@ const SeasonalThemeLayer: React.FC<SeasonalThemeLayerProps> = ({ theme, paused =
   if (paused) return null;
 
   if (muted) {
+    if (hideWidget) return null;
     return (
       <button
         type="button"
@@ -143,8 +149,9 @@ const SeasonalThemeLayer: React.FC<SeasonalThemeLayerProps> = ({ theme, paused =
       <SeasonalCanvas theme={theme} active={fxEnabled} burstNonce={burstNonce} />
       {isXmas ? <ChristmasGarland /> : <NewYear2027Garland />}
 
-      {/* Interactive Floating Festive Widget */}
-      <div className="fixed right-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-[36] flex flex-col items-end gap-2 sm:right-5 sm:bottom-16">
+      {/* Interactive Floating Festive Widget (auto-hidden during active question drilling) */}
+      {!hideWidget && (
+        <div className="fixed right-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-[36] flex flex-col items-end gap-2 sm:right-5 sm:bottom-16">
         <AnimatePresence>
           {panelOpen && (
             <motion.section
@@ -305,7 +312,8 @@ const SeasonalThemeLayer: React.FC<SeasonalThemeLayerProps> = ({ theme, paused =
             <NewYear2027LanternIcon className="size-8" />
           )}
         </button>
-      </div>
+        </div>
+      )}
     </>
   );
 };

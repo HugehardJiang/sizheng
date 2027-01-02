@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Check, Eye, EyeOff, Lightbulb } from 'lucide-react';
+import { ArrowRight, BookOpen, Check, CheckCircle2, Eye, EyeOff, Filter, Lightbulb } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   KEYWORD_HIGHLIGHT_PRESETS,
@@ -73,6 +73,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
     onClozeRevealed,
   }) => {
     const [clozeMode, setClozeMode] = useState(false);
+    const [onlyUnmastered, setOnlyUnmastered] = useState(false);
     const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
     const [kwHighlight, setKwHighlight] = useKeywordHighlight();
 
@@ -87,18 +88,31 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
       }
     }, [highlightPointId]);
 
-    const { parsedPoints, clozeKeys, totalClozes } = useMemo(() => {
-      if (!note) return { parsedPoints: [], clozeKeys: [] as string[], totalClozes: 0 };
+    const parsedPoints = useMemo(() => {
+      if (!note) return [];
+      return note.points.map((pt, origIdx) => ({
+        point: pt,
+        origIdx,
+        segments: parseClozeSegments(pt.id, pt.content),
+      }));
+    }, [note]);
+
+    const visibleParsedPoints = useMemo(() => {
+      if (!onlyUnmastered) return parsedPoints;
+      return parsedPoints.filter(
+        ({ point: pt }) => !masteredPoints[pt.id] || pt.id === highlightPointId,
+      );
+    }, [parsedPoints, onlyUnmastered, masteredPoints, highlightPointId]);
+
+    const { clozeKeys, totalClozes } = useMemo(() => {
       const keys: string[] = [];
-      const parsed = note.points.map((pt) => {
-        const segments = parseClozeSegments(pt.id, pt.content);
+      for (const { segments } of visibleParsedPoints) {
         for (const seg of segments) {
           if (seg.type === 'cloze') keys.push(seg.key);
         }
-        return { point: pt, segments };
-      });
-      return { parsedPoints: parsed, clozeKeys: keys, totalClozes: keys.length };
-    }, [note]);
+      }
+      return { clozeKeys: keys, totalClozes: keys.length };
+    }, [visibleParsedPoints]);
 
     const revealedCount = useMemo(() => {
       let revealed = 0;
@@ -113,6 +127,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
       () => (note?.points ?? []).filter((pt) => masteredPoints[pt.id]).length,
       [note, masteredPoints],
     );
+    const unmasteredCount = Math.max(0, pointsCount - masteredCount);
     const allMastered = pointsCount > 0 && masteredCount === pointsCount;
     const masteryPct = pointsCount > 0 ? Math.round((masteredCount / pointsCount) * 100) : 0;
 
@@ -240,37 +255,64 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
               <div />
             )}
 
-            <div
-              role="radiogroup"
-              aria-label="关键词高亮配色"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50/80 px-2.5 py-1 dark:border-zinc-800 dark:bg-zinc-900/60"
-            >
-              <span className="mr-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">高亮</span>
-              {KEYWORD_HIGHLIGHT_PRESETS.map((preset) => {
-                const active = kwHighlight === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    aria-label={preset.label}
-                    title={`关键词高亮：${preset.label}`}
-                    onClick={() => {
-                      playSoftClick(soundEnabled);
-                      setKwHighlight(preset.id);
-                    }}
-                    className={cn(
-                      'size-4 cursor-pointer rounded-full transition-transform duration-150 hover:scale-110',
-                      preset.swatchClass,
-                      active
-                        ? 'ring-2 ring-zinc-900 ring-offset-1 ring-offset-white dark:ring-zinc-100 dark:ring-offset-zinc-900'
-                        : 'opacity-70 hover:opacity-100',
-                      FOCUS_RING,
-                    )}
-                  />
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              {masteredCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={onlyUnmastered}
+                  onClick={() => {
+                    playSoftClick(soundEnabled);
+                    setOnlyUnmastered((v) => !v);
+                  }}
+                  className={cn(
+                    'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium tabular-nums transition-colors duration-150',
+                    onlyUnmastered
+                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                      : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100',
+                    FOCUS_RING,
+                  )}
+                >
+                  <Filter aria-hidden="true" className="size-3" />
+                  <span>
+                    {onlyUnmastered
+                      ? `仅看未掌握 (${unmasteredCount})`
+                      : `隐藏已掌握 (${masteredCount})`}
+                  </span>
+                </button>
+              )}
+
+              <div
+                role="radiogroup"
+                aria-label="关键词高亮配色"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50/80 px-2.5 py-1 dark:border-zinc-800 dark:bg-zinc-900/60"
+              >
+                <span className="mr-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">高亮</span>
+                {KEYWORD_HIGHLIGHT_PRESETS.map((preset) => {
+                  const active = kwHighlight === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={preset.label}
+                      title={`关键词高亮：${preset.label}`}
+                      onClick={() => {
+                        playSoftClick(soundEnabled);
+                        setKwHighlight(preset.id);
+                      }}
+                      className={cn(
+                        'size-4 cursor-pointer rounded-full transition-transform duration-150 hover:scale-110',
+                        preset.swatchClass,
+                        active
+                          ? 'ring-2 ring-zinc-900 ring-offset-1 ring-offset-white dark:ring-zinc-100 dark:ring-offset-zinc-900'
+                          : 'opacity-70 hover:opacity-100',
+                        FOCUS_RING,
+                      )}
+                    />
+                  );
+                })}
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -279,7 +321,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
 
         <CardContent className="space-y-3 pt-4 sm:space-y-4 sm:pt-6">
           {/* Cloze Quick Controls */}
-          {clozeMode && note && note.points.length > 0 && (
+          {clozeMode && visibleParsedPoints.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs sm:px-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
               <span className="text-zinc-600 dark:text-zinc-400">
                 点击遮罩揭晓关键词，再次点击可重新遮挡默背（已展开{' '}
@@ -301,11 +343,36 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
 
           {/* Editorial Points */}
           {parsedPoints.length > 0 ? (
+            visibleParsedPoints.length === 0 ? (
+              <EmptyState
+                icon={CheckCircle2}
+                title={`本节全部 ${pointsCount} 个考点已掌握`}
+                description="考前可一键切回全部要点复查，或直接进入本节刷题检验记忆。"
+                action={
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setOnlyUnmastered(false)}
+                    >
+                      查看全部要点
+                    </Button>
+                    {totalQuestions > 0 && (
+                      <Button variant="default" size="sm" onClick={onStartPractice}>
+                        <span>开始本节刷题 ({totalQuestions})</span>
+                        <ArrowRight aria-hidden="true" className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                }
+                className="border-dashed py-8"
+              />
+            ) : (
             <div className="space-y-3">
-              {parsedPoints.map(({ point: pt, segments }, idx) => {
+              {visibleParsedPoints.map(({ point: pt, origIdx, segments }) => {
                 const isMastered = Boolean(masteredPoints[pt.id]);
                 const isHighlighted = highlightPointId === pt.id;
-                const cnNum = CN_NUMERALS[idx + 1] || String(idx + 1);
+                const cnNum = CN_NUMERALS[origIdx + 1] || String(origIdx + 1);
 
                 return (
                   <article
@@ -380,6 +447,7 @@ export const NotesCard: React.FC<NotesCardProps> = React.memo(
                 );
               })}
             </div>
+            )
           ) : (
             <EmptyState
               icon={BookOpen}
