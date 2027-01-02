@@ -518,7 +518,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
     const activeQuizBankLabel = mode === 'predicted' ? '押题版' : '速成版';
 
     return (
-      <div className="mx-auto max-w-[1440px] space-y-3.5 px-2 py-3 sm:space-y-4 sm:px-5 sm:py-5">
+      <div className="mx-auto max-w-[1400px] space-y-3.5 px-2 py-3 sm:space-y-4 sm:px-5 sm:py-5">
         {/* Top Control Bar */}
         <Card radius="2xl" surface="default">
           <CardHeader className="gap-4 pb-4">

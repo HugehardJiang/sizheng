@@ -557,7 +557,7 @@ export const LeftFocusDock: React.FC<LeftFocusDockProps> = React.memo(
       <aside
         ref={dockRef}
         aria-label="专注学习工具栏"
-        className="fixed top-[clamp(148px,26vh,240px)] left-[max(16px,calc(50%-732px))] z-20 hidden flex-col items-center gap-1 rounded-2xl border border-black/[0.12] bg-white/95 p-1.5 shadow-sm backdrop-blur transition-[left,top] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] min-[1500px]:flex dark:border-white/[0.14] dark:bg-zinc-950/95"
+        className="fixed top-[clamp(148px,26vh,240px)] left-[max(10px,calc(50%-752px))] z-20 hidden flex-col items-center gap-1 rounded-2xl border border-black/[0.12] bg-white/95 p-1.5 shadow-sm backdrop-blur transition-[left,top] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] min-[1524px]:flex dark:border-white/[0.14] dark:bg-zinc-950/95"
       >
         <PomodoroDockItem
           open={pomoOpen}
@@ -705,7 +705,7 @@ export const HeaderToolsPopover: React.FC<HeaderToolsPopoverProps> = React.memo(
     useDismissOnOutsideAndEscape(open, containerRef, close);
 
     return (
-      <div ref={containerRef} className="relative min-[1500px]:hidden">
+      <div ref={containerRef} className="relative min-[1524px]:hidden">
         <HeaderToolsTrigger open={open} zenMode={zenMode} fontScale={fontScale} onToggle={toggle} />
 
         <AnimatePresence>

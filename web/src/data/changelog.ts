@@ -18,6 +18,17 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: '1.15.2',
+    date: '2027-01-03',
+    title: '修复桌面端左侧悬浮专注工具栏与章节目录重叠的问题',
+    highlights: [
+      {
+        tag: '优化',
+        text: '重新校准左侧悬浮专注工具栏的定位偏移与显示断点，确保在 1536px 等常见桌面宽屏下（含番茄钟计时展开状态）与章节目录侧栏始终保持充足安全间距，窄于断点时平滑收纳至顶栏工具箱。',
+      },
+    ],
+  },
+  {
     version: '1.15.1',
     date: '2027-01-02',
     title: '全站空间利用率优化：消除手机端解析左侧空槽与多层套娃留白',
