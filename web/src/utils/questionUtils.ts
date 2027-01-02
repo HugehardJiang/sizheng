@@ -22,12 +22,14 @@ function shortBankName(bankName: string): string {
 
 const DEFAULT_BANK_PRIORITY: Record<string, number> = {
   'mayuan:1jikao': 0,
-  'mayuan:103': 1,
-  'mayuan:1000': 2,
+  'mayuan:moti210': 1,
+  'mayuan:103': 2,
+  'mayuan:1000': 3,
   'mayuan:curated': Number.MAX_SAFE_INTEGER,
   '1jikao': 0,
-  '103': 1,
-  '1000': 2,
+  moti210: 1,
+  '103': 2,
+  '1000': 3,
   curated: Number.MAX_SAFE_INTEGER,
   'xigai:gaoxiao_905': 0,
   'xigai:sizheng': 1,

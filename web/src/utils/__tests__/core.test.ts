@@ -250,6 +250,7 @@ describe('changelog helpers and user-facing purity', () => {
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
     expect(newVersions).toEqual([
+      '1.13.1',
       '1.13.0',
       '1.12.1',
       '1.12.0',

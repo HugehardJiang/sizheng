@@ -1,16 +1,16 @@
 {
   "courses": [
     {
-      "bundleBytes": 1975134,
-      "bundleHash": "8f4486e2345c",
-      "bundleUrl": "/data/courses/mayuan/bundle.8f4486e2345c.json",
+      "bundleBytes": 2383886,
+      "bundleHash": "6be53777892b",
+      "bundleUrl": "/data/courses/mayuan/bundle.6be53777892b.json",
       "curatedCount": 296,
       "id": "mayuan",
       "name": "马克思主义基本原理",
       "patchesVersion": 0,
-      "questionCount": 1880,
+      "questionCount": 2090,
       "shortName": "马原",
-      "totalQuestions": 1880,
+      "totalQuestions": 2090,
       "vaultBytes": 110688,
       "vaultHash": "3f21a785b74c",
       "vaultQuestionCount": 120,
@@ -33,6 +33,6 @@
       "vaultUrl": "/data/courses/xigai/vault.dacd9e258f51.enc.json"
     }
   ],
-  "generatedAt": "2026-12-25T16:00:29Z",
+  "generatedAt": "2027-01-02T08:02:58Z",
   "version": 1
 }
