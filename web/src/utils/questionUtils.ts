@@ -60,6 +60,21 @@ export function resolveCuratedQuestions(
 }
 
 /**
+ * Filter a course's question list by a BankFilter ('all', a concrete bankId, or a virtual curated bank).
+ */
+export function filterQuestionsByBank(
+  questions: readonly Question[],
+  bankFilter: BankFilter,
+  curatedBank?: CuratedBankSpec | null,
+): Question[] {
+  if (!bankFilter || bankFilter === 'all') return [...questions];
+  if (curatedBank && bankFilter === curatedBank.bankId) {
+    return resolveCuratedQuestions(questions, curatedBank);
+  }
+  return questions.filter((q) => q.bankId === bankFilter);
+}
+
+/**
  * Filter a CourseBundle's questions for StudyModule according to `activeBank` and `dedupeEnabled`.
  */
 export function selectStudyQuestions(

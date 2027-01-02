@@ -55,6 +55,7 @@ export const STORAGE_KEYS = {
   COMMUNITY_PROMPT_SEEN: 'sizheng_v1_qq_group_1140860209_seen',
   MOCK_PRIORITY_MODE: 'sizheng_v1_mock_priority_mode',
   MOCK_CUSTOM_CONFIG: 'sizheng_v1_mock_custom_config',
+  REVIEW_BANK_FILTER: 'sizheng_v1_review_bank_filter',
 } as const;
 
 export const QQ_GROUP_NUMBER = '1140860209';
@@ -890,4 +891,23 @@ export function saveCustomMockSpec(courseId: CourseId, spec: CustomMockSpec | nu
   }
   map[courseId] = spec;
   safeWriteJson(STORAGE_KEYS.MOCK_CUSTOM_CONFIG, map);
+}
+
+export function loadReviewBankFilter(courseId: CourseId): BankFilter {
+  const map = safeReadJson<Record<string, string>>(STORAGE_KEYS.REVIEW_BANK_FILTER, {});
+  const val = map[courseId];
+  return typeof val === 'string' && val.trim().length > 0 ? val : 'all';
+}
+
+export function saveReviewBankFilter(courseId: CourseId, bank: BankFilter): void {
+  const map = safeReadJson<Record<string, string>>(STORAGE_KEYS.REVIEW_BANK_FILTER, {});
+  if (!bank || bank === 'all') {
+    if (courseId in map) {
+      delete map[courseId];
+      safeWriteJson(STORAGE_KEYS.REVIEW_BANK_FILTER, map);
+    }
+    return;
+  }
+  map[courseId] = bank;
+  safeWriteJson(STORAGE_KEYS.REVIEW_BANK_FILTER, map);
 }

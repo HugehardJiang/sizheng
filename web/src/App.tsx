@@ -2538,6 +2538,8 @@ function AppShell() {
 
                 {activeTab === 'review' && (
                   <ReviewModule
+                    courseId={activeCourse}
+                    curatedBank={patchedBundle.curatedBank}
                     banks={patchedBundle.banks}
                     chapters={patchedBundle.chapters}
                     questions={patchedBundle.questions}

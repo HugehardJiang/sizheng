@@ -7,16 +7,21 @@ import {
   EyeOff,
   Flame,
   History,
+  Layers,
   Play,
   RotateCcw,
   Shuffle,
+  X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FOCUS_RING, enterStyle } from '../lib/motion';
 import { cn } from '../lib/utils';
 import type {
+  BankFilter,
   BankMeta,
   ChapterMeta,
+  CourseId,
+  CuratedBankSpec,
   DisputedQuestionInfo,
   Question,
   QuestionRecord,
@@ -28,8 +33,18 @@ import type {
 } from '../types';
 import { resolveExcludedSectionSet, shuffleArray } from '../utils/examGenerator';
 import { createShuffleSeed } from '../utils/optionShuffle';
-import { computeWeakSections, getMatchedNotePoints } from '../utils/questionUtils';
-import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/storage';
+import {
+  computeWeakSections,
+  filterQuestionsByBank,
+  getMatchedNotePoints,
+} from '../utils/questionUtils';
+import {
+  STORAGE_KEYS,
+  getWrongBookCooldownRemainingMs,
+  isDueForEbbinghaus,
+  loadReviewBankFilter,
+  saveReviewBankFilter,
+} from '../utils/storage';
 import type { GradedState } from './practice/PracticeFeedback';
 import { PracticeView } from './PracticeView';
 import { ReviewQuestionCard } from './review/ReviewQuestionCard';
@@ -45,6 +60,8 @@ import {
 } from './bui';
 
 interface ReviewModuleProps {
+  courseId?: CourseId;
+  curatedBank?: CuratedBankSpec | null;
   banks: BankMeta[];
   chapters: ChapterMeta[];
   questions: Question[];
@@ -89,9 +106,39 @@ interface ReviewModuleProps {
 type ReviewSubTab = 'wrong' | 'special' | 'bookmarks';
 type WrongBookView = 'active' | 'mastered';
 type MultiScope = 'all' | '5opts' | string;
+type DrillKind =
+  | 'wrong_active'
+  | 'wrong_mastered'
+  | 'wrong_all'
+  | 'red_list'
+  | 'weak_section'
+  | 'ebbinghaus'
+  | 'multi'
+  | 'judge'
+  | 'hardest'
+  | 'bookmarks'
+  | 'single_question';
+
+interface ReviewDrillSession {
+  kind: DrillKind;
+  baseTitle: string;
+  title: string;
+  wrongBookMode: boolean;
+  source: 'practice' | 'wrong_book' | 'ebbinghaus' | 'multi_drill' | 'judge_drill' | 'bookmark';
+  shuffle?: boolean;
+  sectionId?: string;
+  singleQuestionId?: string;
+  questions: Question[];
+}
+
+function formatDrillTitle(baseTitle: string, bankMeta: BankMeta | null): string {
+  return bankMeta ? `${baseTitle} · ${bankMeta.name}` : baseTitle;
+}
 
 export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
   ({
+    courseId,
+    curatedBank,
     banks,
     chapters,
     questions,
@@ -123,6 +170,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
   }) => {
     const [subTab, setSubTab] = useState<ReviewSubTab>('wrong');
     const [wrongView, setWrongView] = useState<WrongBookView>('active');
+    const [bankFilter, setBankFilter] = useState<BankFilter>(() =>
+      courseId ? loadReviewBankFilter(courseId) : 'all',
+    );
     const [includeExcluded, setIncludeExcluded] = useState(false);
     const [chapterFilter, setChapterFilter] = useState<string>('all');
     const [bookmarkChapterFilter, setBookmarkChapterFilter] = useState<string>('all');
@@ -131,6 +181,17 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     const [multiScope, setMultiScope] = useState<MultiScope>('all');
     const [reviewShuffleSeed, setReviewShuffleSeed] = useState<number>(() => createShuffleSeed());
 
+    useEffect(() => {
+      if (!courseId) return undefined;
+      const onStorage = (e: StorageEvent) => {
+        if (e.key === STORAGE_KEYS.REVIEW_BANK_FILTER) {
+          setBankFilter(loadReviewBankFilter(courseId));
+        }
+      };
+      window.addEventListener('storage', onStorage);
+      return () => window.removeEventListener('storage', onStorage);
+    }, [courseId]);
+
     const handleToggleReviewShuffleOptions = () => {
       if (!shuffleOptions) {
         setReviewShuffleSeed(createShuffleSeed());
@@ -138,42 +199,139 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       onToggleShuffleOptions?.();
     };
 
+    const effectiveBankFilter = useMemo<BankFilter>(() => {
+      if (bankFilter === 'all') return 'all';
+      return banks.some((b) => b.id === bankFilter) ? bankFilter : 'all';
+    }, [bankFilter, banks]);
+
+    const activeBankMeta = useMemo(
+      () =>
+        effectiveBankFilter === 'all'
+          ? null
+          : (banks.find((b) => b.id === effectiveBankFilter) ?? null),
+      [banks, effectiveBankFilter],
+    );
+
+    const curatedBankMeta = useMemo(
+      () =>
+        banks.find(
+          (b) =>
+            b.isCurated ||
+            b.virtualOnly ||
+            b.id === curatedBank?.bankId ||
+            b.id.endsWith(':jingxuan') ||
+            b.id.endsWith(':curated') ||
+            b.id === 'jingxuan' ||
+            b.id === 'curated',
+        ) ?? null,
+      [banks, curatedBank],
+    );
+
     const excludedSectionSet = useMemo(
       () => resolveExcludedSectionSet(chapters, excludedChapterIds, excludedSectionIds),
       [chapters, excludedChapterIds, excludedSectionIds],
     );
 
+    const getScopedQuestionsForBank = useCallback(
+      (targetBank: BankFilter): Question[] => {
+        const byBank = filterQuestionsByBank(questions, targetBank, curatedBank);
+        if (excludedSectionSet.size === 0 || includeExcluded) return byBank;
+        return byBank.filter((q) => !excludedSectionSet.has(q.sectionId));
+      },
+      [questions, curatedBank, excludedSectionSet, includeExcluded],
+    );
+
+    const bankScopedQuestions = useMemo(
+      () => filterQuestionsByBank(questions, effectiveBankFilter, curatedBank),
+      [questions, effectiveBankFilter, curatedBank],
+    );
+
     const hiddenWrongCount = useMemo(() => {
       if (excludedSectionSet.size === 0 || includeExcluded) return 0;
       let count = 0;
-      for (const q of questions) {
+      for (const q of bankScopedQuestions) {
         if (excludedSectionSet.has(q.sectionId) && records[q.id]?.inWrongBook) {
           count += 1;
         }
       }
       return count;
-    }, [questions, records, excludedSectionSet, includeExcluded]);
+    }, [bankScopedQuestions, records, excludedSectionSet, includeExcluded]);
 
-    const scopedQuestions = useMemo(() => {
-      if (excludedSectionSet.size === 0 || includeExcluded) return questions;
-      return questions.filter((q) => !excludedSectionSet.has(q.sectionId));
-    }, [questions, excludedSectionSet, includeExcluded]);
+    const scopedQuestions = useMemo(
+      () => getScopedQuestionsForBank(effectiveBankFilter),
+      [getScopedQuestionsForBank, effectiveBankFilter],
+    );
+
+    const bankSelectorOptions = useMemo<ShareSheetOption[]>(() => {
+      const summarize = (pool: readonly Question[]) => {
+        let activeWrong = 0;
+        let mastered = 0;
+        let bookmarks = 0;
+        for (const q of pool) {
+          const rec = records[q.id];
+          if (rec?.inWrongBook) activeWrong += 1;
+          else if (rec && rec.wrongCount > 0) mastered += 1;
+          if (rec?.bookmarked) bookmarks += 1;
+        }
+        return { total: pool.length, activeWrong, mastered, bookmarks };
+      };
+      const allStats = summarize(getScopedQuestionsForBank('all'));
+      const opts: ShareSheetOption[] = [
+        {
+          id: 'all',
+          title: '全部题库',
+          monogram: '全',
+          badge: allStats.activeWrong > 0 ? `${allStats.activeWrong} 错题` : `${allStats.total} 题`,
+          subtitle: `待攻克 ${allStats.activeWrong} · 已掌握 ${allStats.mastered} · 收藏 ${allStats.bookmarks}`,
+        },
+      ];
+      for (const b of banks) {
+        const st = summarize(getScopedQuestionsForBank(b.id));
+        const isCurated = curatedBankMeta?.id === b.id;
+        opts.push({
+          id: b.id,
+          title: b.name,
+          monogram: isCurated ? '精' : b.name.slice(0, 1),
+          accent: isCurated ? 'emerald' : 'default',
+          badge: st.activeWrong > 0 ? `${st.activeWrong} 错题` : `${st.total} 题`,
+          subtitle: `共 ${st.total} 题 · 待攻克 ${st.activeWrong} · 已掌握 ${st.mastered} · 收藏 ${st.bookmarks}`,
+        });
+      }
+      return opts;
+    }, [banks, curatedBankMeta, getScopedQuestionsForBank, records]);
+
+    const scopedChapterIdSet = useMemo(() => {
+      const ids = new Set<string>();
+      for (const q of scopedQuestions) ids.add(q.chapterId);
+      return ids;
+    }, [scopedQuestions]);
 
     const scopedChapters = useMemo(() => {
-      if (excludedSectionSet.size === 0 || includeExcluded) return chapters;
-      return chapters.filter((ch) =>
-        ch.sections.length === 0
-          ? true
-          : ch.sections.some((s) => !excludedSectionSet.has(s.id)),
-      );
-    }, [chapters, excludedSectionSet, includeExcluded]);
+      return chapters.filter((ch) => {
+        if (
+          excludedSectionSet.size > 0 &&
+          !includeExcluded &&
+          ch.sections.length > 0 &&
+          !ch.sections.some((s) => !excludedSectionSet.has(s.id))
+        ) {
+          return false;
+        }
+        if (effectiveBankFilter !== 'all' && !scopedChapterIdSet.has(ch.id)) {
+          return false;
+        }
+        return true;
+      });
+    }, [chapters, excludedSectionSet, includeExcluded, effectiveBankFilter, scopedChapterIdSet]);
 
-    const [drillSession, setDrillSession] = useState<{
-      title: string;
-      wrongBookMode: boolean;
-      source: 'practice' | 'wrong_book' | 'ebbinghaus' | 'multi_drill' | 'judge_drill' | 'bookmark';
-      questions: Question[];
-    } | null>(null);
+    const effectiveChapterFilter = useMemo(
+      () =>
+        chapterFilter === 'all' || scopedChapters.some((ch) => ch.id === chapterFilter)
+          ? chapterFilter
+          : 'all',
+      [chapterFilter, scopedChapters],
+    );
+
+    const [drillSession, setDrillSession] = useState<ReviewDrillSession | null>(null);
 
     useEffect(() => {
       onDrillActiveChange?.(Boolean(drillSession));
@@ -184,18 +342,20 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       return scopedQuestions
         .filter((q) => {
           if (!records[q.id]?.inWrongBook) return false;
-          if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
+          if (effectiveChapterFilter !== 'all' && q.chapterId !== effectiveChapterFilter)
+            return false;
           return true;
         })
         .sort((a, b) => (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0));
-    }, [scopedQuestions, records, chapterFilter]);
+    }, [scopedQuestions, records, effectiveChapterFilter]);
 
     const masteredWrongQuestions = useMemo(() => {
       return scopedQuestions
         .filter((q) => {
           const rec = records[q.id];
           if (!rec || rec.wrongCount <= 0 || rec.inWrongBook) return false;
-          if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
+          if (effectiveChapterFilter !== 'all' && q.chapterId !== effectiveChapterFilter)
+            return false;
           return true;
         })
         .sort((a, b) => {
@@ -204,14 +364,15 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
           if (wb !== wa) return wb - wa;
           return (records[b.id]?.lastWrongAt ?? 0) - (records[a.id]?.lastWrongAt ?? 0);
         });
-    }, [scopedQuestions, records, chapterFilter]);
+    }, [scopedQuestions, records, effectiveChapterFilter]);
 
     const allHistoricalWrongQuestions = useMemo(() => {
       return scopedQuestions
         .filter((q) => {
           const rec = records[q.id];
           if (!rec || rec.wrongCount <= 0) return false;
-          if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
+          if (effectiveChapterFilter !== 'all' && q.chapterId !== effectiveChapterFilter)
+            return false;
           return true;
         })
         .sort((a, b) => {
@@ -220,7 +381,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
           if (actB !== actA) return actB - actA;
           return (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0);
         });
-    }, [scopedQuestions, records, chapterFilter]);
+    }, [scopedQuestions, records, effectiveChapterFilter]);
 
     const redListQuestions = useMemo(
       () =>
@@ -257,20 +418,28 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
 
     const multiScopeItems = useMemo(() => {
       const items: { id: MultiScope; title: string }[] = [
-        { id: 'all', title: `全部题库 (${allMultipleQuestions.length}题)` },
+        {
+          id: 'all',
+          title:
+            effectiveBankFilter === 'all'
+              ? `全部题库 (${allMultipleQuestions.length}题)`
+              : `当前题库 (${allMultipleQuestions.length}题)`,
+        },
       ];
-      for (const b of banks) {
-        const cnt = allMultipleQuestions.filter((q) => q.bankId === b.id).length;
-        if (cnt > 0) {
-          const shortName = b.name.split('·')[0] || b.name;
-          items.push({ id: b.id, title: `${shortName} (${cnt}题)` });
+      if (effectiveBankFilter === 'all') {
+        for (const b of banks) {
+          const cnt = filterQuestionsByBank(allMultipleQuestions, b.id, curatedBank).length;
+          if (cnt > 0) {
+            const shortName = b.name.split('·')[0] || b.name;
+            items.push({ id: b.id, title: `${shortName} (${cnt}题)` });
+          }
         }
       }
       if (fiveOptMultipleCount > 0) {
         items.push({ id: '5opts', title: `仅五选项 (${fiveOptMultipleCount}题)` });
       }
       return items;
-    }, [banks, allMultipleQuestions, fiveOptMultipleCount]);
+    }, [banks, curatedBank, effectiveBankFilter, allMultipleQuestions, fiveOptMultipleCount]);
 
     const effectiveMultiScope = useMemo<MultiScope>(
       () => (multiScopeItems.some((it) => it.id === multiScope) ? multiScope : 'all'),
@@ -278,12 +447,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     );
 
     const multiPool = useMemo(() => {
-      return allMultipleQuestions.filter((q) => {
-        if (effectiveMultiScope === 'all') return true;
-        if (effectiveMultiScope === '5opts') return q.options.length === 5;
-        return q.bankId === effectiveMultiScope;
-      });
-    }, [allMultipleQuestions, effectiveMultiScope]);
+      if (effectiveMultiScope === 'all') return allMultipleQuestions;
+      if (effectiveMultiScope === '5opts') {
+        return allMultipleQuestions.filter((q) => q.options.length === 5);
+      }
+      return filterQuestionsByBank(allMultipleQuestions, effectiveMultiScope, curatedBank);
+    }, [allMultipleQuestions, effectiveMultiScope, curatedBank]);
 
     const judgePool = useMemo(
       () => scopedQuestions.filter((q) => q.type === 'judge'),
@@ -314,10 +483,175 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       return ids;
     }, [bookmarkedQuestions]);
 
+    const effectiveBookmarkChapterFilter = useMemo(
+      () =>
+        bookmarkChapterFilter === 'all' || bookmarkedChapterIds.has(bookmarkChapterFilter)
+          ? bookmarkChapterFilter
+          : 'all',
+      [bookmarkChapterFilter, bookmarkedChapterIds],
+    );
+
     const filteredBookmarkedQuestions = useMemo(() => {
-      if (bookmarkChapterFilter === 'all') return bookmarkedQuestions;
-      return bookmarkedQuestions.filter((q) => q.chapterId === bookmarkChapterFilter);
-    }, [bookmarkedQuestions, bookmarkChapterFilter]);
+      if (effectiveBookmarkChapterFilter === 'all') return bookmarkedQuestions;
+      return bookmarkedQuestions.filter((q) => q.chapterId === effectiveBookmarkChapterFilter);
+    }, [bookmarkedQuestions, effectiveBookmarkChapterFilter]);
+
+    const startDrill = useCallback(
+      (spec: Omit<ReviewDrillSession, 'title'>) => {
+        setDrillSession({
+          ...spec,
+          title: formatDrillTitle(spec.baseTitle, activeBankMeta),
+        });
+      },
+      [activeBankMeta],
+    );
+
+    const handleChangeBankFilter = useCallback(
+      (nextBank: BankFilter) => {
+        setBankFilter(nextBank);
+        if (courseId) {
+          saveReviewBankFilter(courseId, nextBank);
+        }
+        setDrillSession((prev) => {
+          if (!prev) return null;
+          const nextPool = getScopedQuestionsForBank(nextBank);
+          const nextBankMeta =
+            nextBank === 'all' ? null : (banks.find((b) => b.id === nextBank) ?? null);
+          if (prev.kind === 'single_question') {
+            const match = nextPool.find((q) => q.id === prev.singleQuestionId);
+            if (!match) return null;
+            return {
+              ...prev,
+              title: formatDrillTitle(prev.baseTitle, nextBankMeta),
+              questions: [match],
+            };
+          }
+
+          const nextChapterSet = new Set(nextPool.map((q) => q.chapterId));
+          const chapFilter =
+            chapterFilter === 'all' || nextChapterSet.has(chapterFilter) ? chapterFilter : 'all';
+          const bmChapFilter =
+            bookmarkChapterFilter === 'all' ||
+            nextPool.some((q) => records[q.id]?.bookmarked && q.chapterId === bookmarkChapterFilter)
+              ? bookmarkChapterFilter
+              : 'all';
+
+          let rebuilt: Question[] = [];
+          switch (prev.kind) {
+            case 'wrong_active':
+              rebuilt = nextPool
+                .filter((q) => {
+                  if (!records[q.id]?.inWrongBook) return false;
+                  if (chapFilter !== 'all' && q.chapterId !== chapFilter) return false;
+                  return true;
+                })
+                .sort((a, b) => (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0));
+              break;
+            case 'wrong_mastered':
+              rebuilt = nextPool
+                .filter((q) => {
+                  const rec = records[q.id];
+                  if (!rec || rec.wrongCount <= 0 || rec.inWrongBook) return false;
+                  if (chapFilter !== 'all' && q.chapterId !== chapFilter) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  const wa = records[a.id]?.wrongCount ?? 0;
+                  const wb = records[b.id]?.wrongCount ?? 0;
+                  if (wb !== wa) return wb - wa;
+                  return (records[b.id]?.lastWrongAt ?? 0) - (records[a.id]?.lastWrongAt ?? 0);
+                });
+              break;
+            case 'wrong_all':
+              rebuilt = nextPool
+                .filter((q) => {
+                  const rec = records[q.id];
+                  if (!rec || rec.wrongCount <= 0) return false;
+                  if (chapFilter !== 'all' && q.chapterId !== chapFilter) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  const actA = records[a.id]?.inWrongBook ? 1 : 0;
+                  const actB = records[b.id]?.inWrongBook ? 1 : 0;
+                  if (actB !== actA) return actB - actA;
+                  return (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0);
+                });
+              break;
+            case 'red_list':
+              rebuilt = nextPool
+                .filter((q) => (records[q.id]?.wrongCount ?? 0) >= 2 && records[q.id]?.inWrongBook)
+                .sort((a, b) => (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0));
+              break;
+            case 'weak_section': {
+              const secWrong = nextPool.filter(
+                (q) =>
+                  q.sectionId === prev.sectionId &&
+                  (records[q.id]?.inWrongBook || records[q.id]?.lastResult !== 'correct'),
+              );
+              rebuilt =
+                secWrong.length > 0
+                  ? secWrong
+                  : nextPool.filter((q) => q.sectionId === prev.sectionId);
+              break;
+            }
+            case 'ebbinghaus':
+              rebuilt = nextPool.filter((q) => isDueForEbbinghaus(records[q.id], nowTs));
+              break;
+            case 'multi': {
+              const allMulti = nextPool.filter((q) => q.type === 'multiple');
+              rebuilt =
+                effectiveMultiScope === '5opts'
+                  ? allMulti.filter((q) => q.options.length === 5)
+                  : nextBank === 'all' && effectiveMultiScope !== 'all'
+                    ? filterQuestionsByBank(allMulti, effectiveMultiScope, curatedBank)
+                    : allMulti;
+              break;
+            }
+            case 'judge':
+              rebuilt = nextPool.filter((q) => q.type === 'judge');
+              break;
+            case 'hardest':
+              rebuilt = telemetryMap
+                ? nextPool
+                    .filter((q) => Boolean(telemetryMap[q.id]))
+                    .sort((a, b) => {
+                      const sa = telemetryMap[a.id]!;
+                      const sb = telemetryMap[b.id]!;
+                      if (sa.accuracy !== sb.accuracy) return sa.accuracy - sb.accuracy;
+                      return sb.n - sa.n;
+                    })
+                    .slice(0, 50)
+                : [];
+              break;
+            case 'bookmarks':
+              rebuilt = nextPool.filter(
+                (q) =>
+                  records[q.id]?.bookmarked &&
+                  (bmChapFilter === 'all' || q.chapterId === bmChapFilter),
+              );
+              break;
+          }
+
+          return {
+            ...prev,
+            title: formatDrillTitle(prev.baseTitle, nextBankMeta),
+            questions: prev.shuffle ? shuffleArray(rebuilt) : rebuilt,
+          };
+        });
+      },
+      [
+        courseId,
+        getScopedQuestionsForBank,
+        banks,
+        chapterFilter,
+        bookmarkChapterFilter,
+        records,
+        nowTs,
+        effectiveMultiScope,
+        curatedBank,
+        telemetryMap,
+      ],
+    );
 
     const getNoteHeadings = (q: Question): string[] => {
       const secNote = notesMap[q.sectionId];
@@ -331,9 +665,59 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       }
     };
 
+    const renderBankScopeControl = (compact = false) =>
+      banks.length > 0 ? (
+        <div
+          className={cn(
+            'flex items-center gap-1.5',
+            compact ? 'min-w-0 flex-1 sm:flex-initial' : 'w-full sm:w-auto',
+          )}
+        >
+          <ShareSheetSelect
+            title="按题库筛选复习范围"
+            ariaLabel="按题库筛选复习范围"
+            options={bankSelectorOptions}
+            value={effectiveBankFilter}
+            onChange={(id) => handleChangeBankFilter(id as BankFilter)}
+            className={compact ? 'min-w-0 flex-1 sm:w-52 sm:flex-initial' : 'min-w-0 flex-1 sm:w-56'}
+            footerNote="整个复习模块（错题列表、专项突击、收藏夹与重刷做题页）全局生效"
+          />
+          {effectiveBankFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => handleChangeBankFilter('all')}
+              title="恢复全部题库"
+              aria-label="恢复全部题库"
+              className={cn(
+                'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-900 dark:hover:text-zinc-100',
+                FOCUS_RING,
+              )}
+            >
+              <X aria-hidden="true" className="size-3" />
+              <span>全部</span>
+            </button>
+          )}
+        </div>
+      ) : null;
+
     if (drillSession) {
       return (
-        <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
+        <div className="mx-auto max-w-3xl space-y-3 px-2.5 py-4 sm:px-6 sm:py-6">
+          {banks.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200 bg-zinc-50/80 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/50">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                <Layers aria-hidden="true" className="size-3.5 text-zinc-500 dark:text-zinc-400" />
+                <span>复习题库范围</span>
+                {activeBankMeta && (
+                  <Badge variant="subtle" size="sm" className="hidden sm:inline-flex">
+                    {drillSession.questions.length} 题
+                  </Badge>
+                )}
+              </div>
+              {renderBankScopeControl(true)}
+            </div>
+          )}
+
           <PracticeView
             title={drillSession.title}
             questions={drillSession.questions}
@@ -388,9 +772,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       <div className="mx-auto max-w-5xl space-y-5 px-2.5 py-4 sm:px-6 sm:py-5">
         <div className="space-y-5">
           <div className="min-w-0 space-y-5">
-            {/* Sub-navigation FloatingButtonGroup */}
+            {/* Sub-navigation FloatingButtonGroup + Global Bank Filter */}
             <div
-              className="bui-enter flex items-center justify-between gap-3"
+              className="bui-enter flex flex-wrap items-center justify-between gap-2.5"
               style={enterStyle(0)}
             >
               <FloatingButtonGroup
@@ -402,6 +786,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                 tablistClassName="w-full justify-between sm:w-auto"
                 tabClassName="flex-1 justify-center px-2 py-1.5 text-xs sm:flex-none sm:px-3"
               />
+              {renderBankScopeControl(false)}
             </div>
 
             {subTab === 'wrong' && (
@@ -424,8 +809,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                           variant="destructive"
                           size="sm"
                           onClick={() =>
-                            setDrillSession({
-                              title: '考前红榜突击（错 ≥ 2 次顽固题）',
+                            startDrill({
+                              kind: 'red_list',
+                              baseTitle: '考前红榜突击（错 ≥ 2 次顽固题）',
                               wrongBookMode: true,
                               source: 'wrong_book',
                               questions: [...redListQuestions],
@@ -449,20 +835,22 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                             key={ws.sectionId}
                             type="button"
                             onClick={() => {
-                              const pool = questions.filter(
+                              const pool = scopedQuestions.filter(
                                 (q) =>
                                   q.sectionId === ws.sectionId &&
                                   (records[q.id]?.inWrongBook ||
                                     records[q.id]?.lastResult !== 'correct'),
                               );
-                              setDrillSession({
-                                title: `薄弱小节突击 · ${ws.sectionTitle}`,
+                              startDrill({
+                                kind: 'weak_section',
+                                sectionId: ws.sectionId,
+                                baseTitle: `薄弱小节突击 · ${ws.sectionTitle}`,
                                 wrongBookMode: true,
                                 source: 'wrong_book',
                                 questions:
                                   pool.length > 0
                                     ? pool
-                                    : questions.filter((q) => q.sectionId === ws.sectionId),
+                                    : scopedQuestions.filter((q) => q.sectionId === ws.sectionId),
                               });
                             }}
                             className={cn(
@@ -549,7 +937,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                             title="按章节筛选错题"
                             ariaLabel="按章节筛选错题"
                             options={chapterOpts}
-                            value={chapterFilter}
+                            value={effectiveChapterFilter}
                             onChange={(id) => setChapterFilter(id)}
                             className="w-44 sm:w-52"
                             footerNote={`共 ${scopedChapters.length} 章可选`}
@@ -615,10 +1003,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                           variant="outline"
                           size="sm"
                           onClick={() =>
-                            setDrillSession({
-                              title: '艾宾浩斯到期复习',
+                            startDrill({
+                              kind: 'ebbinghaus',
+                              baseTitle: '艾宾浩斯到期复习',
                               wrongBookMode: true,
                               source: 'ebbinghaus',
+                              shuffle: true,
                               questions: shuffleArray(dueEbbinghaus),
                             })
                           }
@@ -637,8 +1027,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                             size="sm"
                             disabled={wrongQuestions.length === 0}
                             onClick={() =>
-                              setDrillSession({
-                                title:
+                              startDrill({
+                                kind: 'wrong_active',
+                                baseTitle:
                                   wrongBookMode === 'spaced'
                                     ? '待攻克错题重刷（跨 30 分钟连对 2 次归档）'
                                     : '待攻克错题重刷（手动掌握模式）',
@@ -657,8 +1048,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                               variant="outline"
                               size="sm"
                               onClick={() =>
-                                setDrillSession({
-                                  title: '全部历史错题大复盘（含已掌握）',
+                                startDrill({
+                                  kind: 'wrong_all',
+                                  baseTitle: '全部历史错题大复盘（含已掌握）',
                                   wrongBookMode: true,
                                   source: 'wrong_book',
                                   questions: [...allHistoricalWrongQuestions],
@@ -689,8 +1081,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                             size="sm"
                             disabled={masteredWrongQuestions.length === 0}
                             onClick={() =>
-                              setDrillSession({
-                                title: '已掌握历史错题复盘',
+                              startDrill({
+                                kind: 'wrong_mastered',
+                                baseTitle: '已掌握历史错题复盘',
                                 wrongBookMode: true,
                                 source: 'wrong_book',
                                 questions: [...masteredWrongQuestions],
@@ -706,8 +1099,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                               variant="outline"
                               size="sm"
                               onClick={() =>
-                                setDrillSession({
-                                  title: '全部历史错题大复盘（待攻克 + 已掌握）',
+                                startDrill({
+                                  kind: 'wrong_all',
+                                  baseTitle: '全部历史错题大复盘（待攻克 + 已掌握）',
                                   wrongBookMode: true,
                                   source: 'wrong_book',
                                   questions: [...allHistoricalWrongQuestions],
@@ -746,8 +1140,27 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                     ) : (
                       <EmptyState
                         icon={CheckCircle2}
-                        title="云淡风轻，暂无错题"
-                        description="做错的题目会自动收入「待攻克」，跨时段巩固后转入「已掌握」永久保留，绝不丢失。"
+                        title={
+                          activeBankMeta
+                            ? `「${activeBankMeta.name}」暂无待攻克错题`
+                            : '云淡风轻，暂无错题'
+                        }
+                        description={
+                          activeBankMeta
+                            ? '当前已按题库筛选，该题库下暂无待攻克错题；可切换「全部题库」查看其他题库的错题。'
+                            : '做错的题目会自动收入「待攻克」，跨时段巩固后转入「已掌握」永久保留，绝不丢失。'
+                        }
+                        action={
+                          activeBankMeta ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleChangeBankFilter('all')}
+                            >
+                              切换回全部题库
+                            </Button>
+                          ) : undefined
+                        }
                       />
                     )
                   ) : (
@@ -812,8 +1225,10 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                                   variant="outline"
                                   size="xs"
                                   onClick={() =>
-                                    setDrillSession({
-                                      title: '错题重刷',
+                                    startDrill({
+                                      kind: 'single_question',
+                                      singleQuestionId: q.id,
+                                      baseTitle: '错题重刷',
                                       wrongBookMode: true,
                                       source: 'wrong_book',
                                       questions: [q],
@@ -842,8 +1257,23 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                 ) : masteredWrongQuestions.length === 0 ? (
                   <EmptyState
                     icon={History}
-                    title="暂无已掌握的历史错题"
+                    title={
+                      activeBankMeta
+                        ? `「${activeBankMeta.name}」暂无已掌握历史错题`
+                        : '暂无已掌握的历史错题'
+                    }
                     description="在「待攻克」中跨 30 分钟连对 2 次，或点击「标为已掌握」，错题就会沉淀到这里随时备查。"
+                    action={
+                      activeBankMeta ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleChangeBankFilter('all')}
+                        >
+                          切换回全部题库
+                        </Button>
+                      ) : undefined
+                    }
                   />
                 ) : (
                   <div className="space-y-2.5">
@@ -883,8 +1313,10 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                                 variant="outline"
                                 size="xs"
                                 onClick={() =>
-                                  setDrillSession({
-                                    title: '已掌握错题重刷',
+                                  startDrill({
+                                    kind: 'single_question',
+                                    singleQuestionId: q.id,
+                                    baseTitle: '已掌握错题重刷',
                                     wrongBookMode: true,
                                     source: 'wrong_book',
                                     questions: [q],
@@ -933,16 +1365,18 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       专攻机考最易失分的漏选/错选题目，支持 A-D 四选项与 A-E 五选项。
                     </p>
 
-                    <div className="mt-4">
-                      <FloatingButtonGroup
-                        items={multiScopeItems}
-                        value={effectiveMultiScope}
-                        onChange={(id) => setMultiScope(id as MultiScope)}
-                        label="多选题范围"
-                        tablistClassName="flex-wrap gap-0.5"
-                        tabClassName="px-2.5 py-1.5 text-xs sm:px-3.5 sm:text-[13px]"
-                      />
-                    </div>
+                    {multiScopeItems.length > 1 && (
+                      <div className="mt-4">
+                        <FloatingButtonGroup
+                          items={multiScopeItems}
+                          value={effectiveMultiScope}
+                          onChange={(id) => setMultiScope(id as MultiScope)}
+                          label="多选题范围"
+                          tablistClassName="flex-wrap gap-0.5"
+                          tabClassName="px-2.5 py-1.5 text-xs sm:px-3.5 sm:text-[13px]"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-6 flex flex-wrap gap-2">
@@ -950,8 +1384,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       size="sm"
                       disabled={multiPool.length === 0}
                       onClick={() =>
-                        setDrillSession({
-                          title: '多选题专项训练',
+                        startDrill({
+                          kind: 'multi',
+                          baseTitle: '多选题专项训练',
                           wrongBookMode: false,
                           source: 'multi_drill',
                           questions: [...multiPool],
@@ -966,10 +1401,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       size="sm"
                       disabled={multiPool.length === 0}
                       onClick={() =>
-                        setDrillSession({
-                          title: '多选题随机突击',
+                        startDrill({
+                          kind: 'multi',
+                          baseTitle: '多选题随机突击',
                           wrongBookMode: false,
                           source: 'multi_drill',
+                          shuffle: true,
                           questions: shuffleArray(multiPool),
                         })
                       }
@@ -995,7 +1432,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       </Badge>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                      精选概念辨析判断题，快速排除易混概念干扰（快捷键 1 对 / 2 错）。
+                      {judgePool.length === 0 && activeBankMeta
+                        ? `「${activeBankMeta.name}」不含判断题，切换回「全部题库」或含判断题的题库即可开刷。`
+                        : '精选概念辨析判断题，快速排除易混概念干扰（快捷键 1 对 / 2 错）。'}
                     </p>
                   </div>
 
@@ -1004,8 +1443,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       size="sm"
                       disabled={judgePool.length === 0}
                       onClick={() =>
-                        setDrillSession({
-                          title: '判断题专项训练',
+                        startDrill({
+                          kind: 'judge',
+                          baseTitle: '判断题专项训练',
                           wrongBookMode: false,
                           source: 'judge_drill',
                           questions: [...judgePool],
@@ -1020,10 +1460,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       size="sm"
                       disabled={judgePool.length === 0}
                       onClick={() =>
-                        setDrillSession({
-                          title: '判断题随机快刷',
+                        startDrill({
+                          kind: 'judge',
+                          baseTitle: '判断题随机快刷',
                           wrongBookMode: false,
                           source: 'judge_drill',
+                          shuffle: true,
                           questions: shuffleArray(judgePool),
                         })
                       }
@@ -1064,8 +1506,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                       <Button
                         size="sm"
                         onClick={() =>
-                          setDrillSession({
-                            title: '全站高频易错榜专练',
+                          startDrill({
+                            kind: 'hardest',
+                            baseTitle: '全站高频易错榜专练',
                             wrongBookMode: false,
                             source: 'practice',
                             questions: [...hardestTelemetryPool],
@@ -1079,10 +1522,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         variant="outline"
                         size="sm"
                         onClick={() =>
-                          setDrillSession({
-                            title: '全站易错榜随机突击',
+                          startDrill({
+                            kind: 'hardest',
+                            baseTitle: '全站易错榜随机突击',
                             wrongBookMode: false,
                             source: 'practice',
+                            shuffle: true,
                             questions: shuffleArray(hardestTelemetryPool),
                           })
                         }
@@ -1143,8 +1588,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         size="sm"
                         disabled={filteredBookmarkedQuestions.length === 0}
                         onClick={() =>
-                          setDrillSession({
-                            title: '收藏夹练习',
+                          startDrill({
+                            kind: 'bookmarks',
+                            baseTitle: '收藏夹练习',
                             wrongBookMode: false,
                             source: 'bookmark',
                             questions: [...filteredBookmarkedQuestions],
@@ -1160,10 +1606,12 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         size="sm"
                         disabled={filteredBookmarkedQuestions.length < 2}
                         onClick={() =>
-                          setDrillSession({
-                            title: '收藏夹随机抽练',
+                          startDrill({
+                            kind: 'bookmarks',
+                            baseTitle: '收藏夹随机抽练',
                             wrongBookMode: false,
                             source: 'bookmark',
+                            shuffle: true,
                             questions: shuffleArray(filteredBookmarkedQuestions),
                           })
                         }
@@ -1181,7 +1629,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         onClick={() => setBookmarkChapterFilter('all')}
                         className={cn(
                           'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
-                          bookmarkChapterFilter === 'all'
+                          effectiveBookmarkChapterFilter === 'all'
                             ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
                             : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900',
                           FOCUS_RING,
@@ -1195,7 +1643,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                           const count = bookmarkedQuestions.filter(
                             (q) => q.chapterId === ch.id,
                           ).length;
-                          const active = bookmarkChapterFilter === ch.id;
+                          const active = effectiveBookmarkChapterFilter === ch.id;
                           return (
                             <button
                               key={ch.id}
@@ -1220,8 +1668,25 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                 {bookmarkedQuestions.length === 0 ? (
                   <EmptyState
                     icon={Bookmark}
-                    title="尚未收藏题目"
-                    description="刷题时点击右上角书签或按 S 键即可收录到此处。"
+                    title={
+                      activeBankMeta ? `「${activeBankMeta.name}」暂无收藏题目` : '尚未收藏题目'
+                    }
+                    description={
+                      activeBankMeta
+                        ? '当前已按题库筛选，该题库下暂无收藏题目；可切换回「全部题库」查看全部收藏。'
+                        : '刷题时点击右上角书签或按 S 键即可收录到此处。'
+                    }
+                    action={
+                      activeBankMeta ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleChangeBankFilter('all')}
+                        >
+                          切换回全部题库
+                        </Button>
+                      ) : undefined
+                    }
                   />
                 ) : filteredBookmarkedQuestions.length === 0 ? (
                   <EmptyState
@@ -1255,8 +1720,10 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                               variant="outline"
                               size="xs"
                               onClick={() =>
-                                setDrillSession({
-                                  title: '收藏题重刷',
+                                startDrill({
+                                  kind: 'single_question',
+                                  singleQuestionId: q.id,
+                                  baseTitle: '收藏题重刷',
                                   wrongBookMode: false,
                                   source: 'bookmark',
                                   questions: [q],

@@ -14,9 +14,11 @@ import {
   resolveExcludedSectionSet,
 } from '../examGenerator';
 import { parseClozeSegments, parseMarkdownToSectionNote } from '../notesLoader';
-import { selectStudyQuestions } from '../questionUtils';
+import { filterQuestionsByBank, selectStudyQuestions } from '../questionUtils';
 import {
   applyAnswerRecord,
+  loadReviewBankFilter,
+  saveReviewBankFilter,
   toggleBookmarkRecord,
   validateAndParseBackup,
 } from '../storage';
@@ -250,6 +252,7 @@ describe('changelog helpers and user-facing purity', () => {
       isChangelogEntryNew(entry.version, '1.4.0', idx === 0),
     ).map((e) => e.version);
     expect(newVersions).toEqual([
+      '1.13.2',
       '1.13.1',
       '1.13.0',
       '1.12.1',
@@ -503,5 +506,80 @@ describe('mock exam chapter exclusion', () => {
         multipleTarget: 0,
       }),
     ).toThrow();
+  });
+});
+
+describe('review global bank filtering', () => {
+  it('filters questions by all, concrete bankId, and virtual curated bank cleanly', () => {
+    const mk = (id: string, bankId: string): Question => ({
+      id,
+      bankId,
+      bankName: bankId,
+      chapterId: 'mayuan:ch1',
+      chapterTitle: '第一章',
+      sectionId: 'mayuan:ch1-s1',
+      sectionTitle: '第一节',
+      type: 'single',
+      number: 1,
+      stem: `题干 ${id}`,
+      options: [
+        { key: 'A', text: '甲' },
+        { key: 'B', text: '乙' },
+      ],
+      answer: ['A'],
+      answerStr: 'A',
+    });
+
+    const qs = [
+      mk('mayuan:1jikao-1', 'mayuan:1jikao'),
+      mk('mayuan:moti210-1', 'mayuan:moti210'),
+      mk('mayuan:moti210-2', 'mayuan:moti210'),
+      mk('mayuan:curated-syn-1', 'mayuan:curated'),
+    ];
+    const curatedBank = {
+      bankId: 'mayuan:curated',
+      selectedIds: ['mayuan:1jikao-1'],
+      synthesizedQuestionIds: ['mayuan:curated-syn-1'],
+    };
+
+    expect(filterQuestionsByBank(qs, 'all', curatedBank).map((q) => q.id)).toEqual([
+      'mayuan:1jikao-1',
+      'mayuan:moti210-1',
+      'mayuan:moti210-2',
+      'mayuan:curated-syn-1',
+    ]);
+    expect(filterQuestionsByBank(qs, 'mayuan:moti210', curatedBank).map((q) => q.id)).toEqual([
+      'mayuan:moti210-1',
+      'mayuan:moti210-2',
+    ]);
+    expect(filterQuestionsByBank(qs, 'mayuan:curated', curatedBank).map((q) => q.id)).toEqual([
+      'mayuan:1jikao-1',
+      'mayuan:curated-syn-1',
+    ]);
+  });
+
+  it('persists per-course review bank filter in localStorage', () => {
+    const store = new Map<string, string>();
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    });
+    try {
+      expect(loadReviewBankFilter('mayuan')).toBe('all');
+      saveReviewBankFilter('mayuan', 'mayuan:moti210');
+      saveReviewBankFilter('xigai', 'xigai:gaoxiao_905');
+      expect(loadReviewBankFilter('mayuan')).toBe('mayuan:moti210');
+      expect(loadReviewBankFilter('xigai')).toBe('xigai:gaoxiao_905');
+      saveReviewBankFilter('mayuan', 'all');
+      expect(loadReviewBankFilter('mayuan')).toBe('all');
+      expect(loadReviewBankFilter('xigai')).toBe('xigai:gaoxiao_905');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prev });
+    }
   });
 });
